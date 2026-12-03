@@ -620,6 +620,7 @@ class LoanPayment(models.Model):
 
     def action_change_dollar(self):
         for rec in self:
+            rec.capital_index_initial_bolivianos = round(rec.capital_index_initial * round(rec.currency_id_dollar.inverse_rate, 2), 2)
             rec.capital_initial_bs = round(rec.capital_initial * round(rec.currency_id_dollar.inverse_rate, 2), 2)
             rec.mount_bs = round(rec.mount * round(rec.currency_id_dollar.inverse_rate, 2), 2)
             rec.balance_capital_bs = round(rec.balance_capital * round(rec.currency_id_dollar.inverse_rate, 2), 2)
