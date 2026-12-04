@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="view_loan_audit_report_wizard_form" model="ir.ui.view">
+        <field name="name">loan.audit.report.wizard.form</field>
+        <field name="model">loan.audit.report.wizard</field>
+        <field name="arch" type="xml">
+            <form string="Auditoría Mensual de Préstamos y Asientos Contables">
+                <sheet>
+                    <group string="Parámetros del Periodo a Auditar">
+                        <group>
+                            <field name="month"/>
+                            <field name="year"/>
+                            <field name="period" readonly="1"/>
+                        </group>
+                        <group>
+                            <field name="only_observations"/>
+                        </group>
+                    </group>
+                    <div class="alert alert-info" role="alert">
+                        <strong>Alcance de la Auditoría:</strong>
+                        <ul class="mb-0 mt-1">
+                            <li><strong>Egresos:</strong> Verifica solicitudes aprobadas en el mes vs. su asiento de egreso (<code>accounting_entry_id</code>).</li>
+                            <li><strong>Planillas MINDEF:</strong> Cruza los descuentos por planilla del periodo contra los asientos consolidados y audita su distribución por rubro.</li>
+                            <li><strong>Ingresos Individuales:</strong> Audita transferencias, amortizaciones y liquidaciones individuales contra sus asientos propios.</li>
+                        </ul>
+                    </div>
+                </sheet>
+                <footer>
+                    <button name="action_print_pdf" string="Generar Reporte PDF" type="object" class="btn-primary"/>
+                    <button name="action_print_excel" string="Exportar Excel (.xlsx)" type="object" class="btn-success"/>
+                    <button string="Cancelar" class="btn-secondary" special="cancel"/>
+                </footer>
+            </form>
+        </field>
+    </record>
+
+    <record id="action_loan_audit_report_wizard" model="ir.actions.act_window">
+        <field name="name">Auditoría Mensual Contable</field>
+        <field name="res_model">loan.audit.report.wizard</field>
+        <field name="view_mode">form</field>
+        <field name="target">new</field>
+    </record>
+
+    <!-- Ajusta el parent="tu_menu_reportes_id" según el XML ID de tu menú Reportes -->
+    <menuitem id="menu_loan_audit_report"
+              name="Auditoría Mensual Contable"
+              parent="menu_mindef_reports_category"
+              action="action_loan_audit_report_wizard"
+              sequence="20"/>
+</odoo>

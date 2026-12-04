@@ -71,3 +71,4 @@ access_mail_activity_loan_user,mail.activity,mail.model_mail_activity,rod_cooper
 
 access_mindef_loan_report_wizard,mindef.loan.report.wizard,model_mindef_loan_report_wizard,rod_cooperativa.group_rod_cooperativa_administrator,1,1,1,1
 
+access_loan_audit_report_wizard,loan.audit.report.wizard,model_loan_audit_report_wizard,rod_cooperativa.group_rod_cooperativa_administrator,1,1,1,1

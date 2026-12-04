@@ -1,0 +1,252 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <!-- Formato de papel Horizontal para reportes de auditoría -->
+    <record id="paperformat_loan_audit_landscape" model="report.paperformat">
+        <field name="name">Auditoría Préstamos A4 Horizontal</field>
+        <field name="default" eval="False"/>
+        <field name="format">A4</field>
+        <field name="orientation">Landscape</field>
+        <field name="margin_top">18</field>
+        <field name="margin_bottom">15</field>
+        <field name="margin_left">10</field>
+        <field name="margin_right">10</field>
+        <field name="header_line" eval="False"/>
+        <field name="header_spacing">12</field>
+        <field name="dpi">90</field>
+    </record>
+
+    <record id="action_report_loan_audit_pdf" model="ir.actions.report">
+        <field name="name">Auditoría Mensual de Préstamos y Contabilidad</field>
+        <field name="model">loan.audit.report.wizard</field>
+        <field name="report_type">qweb-pdf</field>
+        <field name="report_name">rod_cooperativa.report_loan_audit_document</field>
+        <field name="report_file">rod_cooperativa.report_loan_audit_document</field>
+        <field name="paperformat_id" ref="rod_cooperativa.paperformat_loan_audit_landscape"/>
+        <field name="binding_model_id" ref="model_loan_audit_report_wizard"/>
+        <field name="binding_type">report</field>
+    </record>
+
+    <template id="report_loan_audit_document">
+        <t t-call="web.html_container">
+            <t t-foreach="docs_data" t-as="item">
+                <t t-set="a" t-value="item['audit']"/>
+                <t t-set="k" t-value="a['kpis']"/>
+                <t t-set="d" t-value="a['distribucion_mindef']"/>
+                <t t-call="web.external_layout">
+                    <div class="page" style="font-family: 'Helvetica', Arial, sans-serif; font-size: 10px; color: #1A202C;">
+
+                        <!-- ENCABEZADO INSTITUCIONAL -->
+                        <div style="background-color: #0F2537; color: #FFFFFF; padding: 12px 16px; border-radius: 4px; margin-bottom: 14px;">
+                            <div style="font-size: 15px; font-weight: bold; letter-spacing: 0.5px;">
+                                DICTAMEN DE AUDITORÍA MENSUAL: PRÉSTAMOS Y CONCILIACIÓN CONTABLE
+                            </div>
+                            <div style="font-size: 11px; color: #CBD5E0; margin-top: 3px;">
+                                Cooperativa de Ahorro y Crédito de Vínculo Laboral "COA - 4 de Diciembre" R.L. |
+                                <strong>Periodo Auditado: <span t-esc="a['period']"/> (<span t-esc="a['month_label']"/> <span t-esc="a['year']"/>)</strong> |
+                                Generado: <span t-esc="a['generated_at']"/>
+                            </div>
+                        </div>
+
+                        <!-- BLOQUE 0: RESUMEN EJECUTIVO DE CUADRE -->
+                        <h4 style="color: #0F2537; border-bottom: 2px solid #0F2537; padding-bottom: 4px; margin-bottom: 8px; font-size: 12px;">
+                            1. RESUMEN EJECUTIVO DE CONCILIACIÓN (OPERATIVO VS. CONTABILIDAD)
+                        </h4>
+                        <table class="table table-sm table-bordered" style="width: 100%; margin-bottom: 14px;">
+                            <thead style="background-color: #1B365D; color: #FFFFFF;">
+                                <tr>
+                                    <th>Bloque Evaluado</th>
+                                    <th class="text-center">Registros</th>
+                                    <th class="text-right">Monto Operativo (Bs)</th>
+                                    <th class="text-right">Contabilizado Posted (Bs)</th>
+                                    <th class="text-right">Diferencia (Bs)</th>
+                                    <th class="text-center">Alertas</th>
+                                    <th class="text-center">Estado</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <tr>
+                                    <td><strong>Egresos (Desembolsos del Mes)</strong></td>
+                                    <td class="text-center"><span t-esc="k['egreso_total_count']"/></td>
+                                    <td class="text-right"><span t-esc="'{:,.2f}'.format(k['egreso_op'])"/></td>
+                                    <td class="text-right"><span t-esc="'{:,.2f}'.format(k['egreso_cont'])"/></td>
+                                    <td class="text-right"><span t-esc="'{:,.2f}'.format(k['egreso_diff'])"/></td>
+                                    <td class="text-center"><span t-esc="k['egreso_obs']"/></td>
+                                    <td class="text-center">
+                                        <span t-if="abs(k['egreso_diff']) &lt; 0.05 and k['egreso_obs'] == 0" style="background-color: #C6F6D5; color: #22543D; padding: 2px 6px; font-weight: bold; border-radius: 3px;">CUADRADO</span>
+                                        <span t-else="" style="background-color: #FED7D7; color: #742A2A; padding: 2px 6px; font-weight: bold; border-radius: 3px;">OBSERVADO</span>
+                                    </td>
+                                </tr>
+                                <tr>
+                                    <td><strong>Ingresos Planilla MINDEF</strong></td>
+                                    <td class="text-center"><span t-esc="k['mindef_total_count']"/></td>
+                                    <td class="text-right"><span t-esc="'{:,.2f}'.format(k['mindef_op'])"/></td>
+                                    <td class="text-right"><span t-esc="'{:,.2f}'.format(k['mindef_cont'])"/></td>
+                                    <td class="text-right"><span t-esc="'{:,.2f}'.format(k['mindef_diff'])"/></td>
+                                    <td class="text-center"><span t-esc="k['mindef_obs']"/></td>
+                                    <td class="text-center">
+                                        <span t-if="abs(k['mindef_diff']) &lt; 0.05 and k['mindef_obs'] == 0" style="background-color: #C6F6D5; color: #22543D; padding: 2px 6px; font-weight: bold; border-radius: 3px;">CUADRADO</span>
+                                        <span t-else="" style="background-color: #FED7D7; color: #742A2A; padding: 2px 6px; font-weight: bold; border-radius: 3px;">OBSERVADO</span>
+                                    </td>
+                                </tr>
+                                <tr>
+                                    <td><strong>Ingresos Individuales (Transf. / Amort.)</strong></td>
+                                    <td class="text-center"><span t-esc="k['indiv_total_count']"/></td>
+                                    <td class="text-right"><span t-esc="'{:,.2f}'.format(k['indiv_op'])"/></td>
+                                    <td class="text-right"><span t-esc="'{:,.2f}'.format(k['indiv_cont'])"/></td>
+                                    <td class="text-right"><span t-esc="'{:,.2f}'.format(k['indiv_diff'])"/></td>
+                                    <td class="text-center"><span t-esc="k['indiv_obs']"/></td>
+                                    <td class="text-center">
+                                        <span t-if="abs(k['indiv_diff']) &lt; 0.05 and k['indiv_obs'] == 0" style="background-color: #C6F6D5; color: #22543D; padding: 2px 6px; font-weight: bold; border-radius: 3px;">CUADRADO</span>
+                                        <span t-else="" style="background-color: #FED7D7; color: #742A2A; padding: 2px 6px; font-weight: bold; border-radius: 3px;">OBSERVADO</span>
+                                    </td>
+                                </tr>
+                                <tr style="background-color: #EDF2F7; font-weight: bold;">
+                                    <td>FLUJO NETO CONTABILIZADO (INGRESOS - EGRESOS)</td>
+                                    <td class="text-center">-</td>
+                                    <td class="text-right"><span t-esc="'{:,.2f}'.format(k['total_ingresos_op'] - k['egreso_op'])"/></td>
+                                    <td class="text-right"><span t-esc="'{:,.2f}'.format(k['flujo_neto_contable'])"/></td>
+                                    <td colspan="3" class="text-right">Total Ingresos Contables: Bs <span t-esc="'{:,.2f}'.format(k['total_ingresos_cont'])"/></td>
+                                </tr>
+                            </tbody>
+                        </table>
+
+                        <!-- BLOQUE 2: PLANILLA MINDEF Y SU DISTRIBUCIÓN -->
+                        <h4 style="color: #0F2537; border-bottom: 2px solid #0F2537; padding-bottom: 4px; margin-bottom: 8px; font-size: 12px;">
+                            2. AUDITORÍA DE PLANILLA MINISTERIO DE DEFENSA Y DISTRIBUCIÓN POR RUBRO
+                        </h4>
+                        <div class="row" style="margin-bottom: 14px;">
+                            <div class="col-7">
+                                <table class="table table-sm table-bordered">
+                                    <thead style="background-color: #1B365D; color: #FFFFFF;">
+                                        <tr>
+                                            <th>Asiento Contable</th>
+                                            <th>Estado</th>
+                                            <th class="text-center">Cuotas</th>
+                                            <th class="text-right">Planilla (Bs)</th>
+                                            <th class="text-right">Asiento (Bs)</th>
+                                            <th>Dictamen</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        <tr t-foreach="a['planilla_summary']" t-as="pl">
+                                            <td><strong t-esc="pl['move_name']"/></td>
+                                            <td t-esc="pl['move_state']"/>
+                                            <td class="text-center" t-esc="pl['payments_count']"/>
+                                            <td class="text-right" t-esc="'{:,.2f}'.format(pl['amount_op'])"/>
+                                            <td class="text-right" t-esc="'{:,.2f}'.format(pl['amount_cont'])"/>
+                                            <td>
+                                                <span t-att-style="'color: #742A2A; font-weight: bold;' if pl['is_obs'] else 'color: #22543D;'" t-esc="pl['dictamen']"/>
+                                            </td>
+                                        </tr>
+                                        <tr t-if="not a['planilla_summary']">
+                                            <td colspan="6" class="text-center text-muted">Sin registros de planilla MINDEF en este periodo.</td>
+                                        </tr>
+                                    </tbody>
+                                </table>
+                            </div>
+                            <div class="col-5">
+                                <table class="table table-sm table-bordered">
+                                    <thead style="background-color: #2C5282; color: #FFFFFF;">
+                                        <tr>
+                                            <th>Desglose Teórico Planilla</th>
+                                            <th class="text-right">Monto (Bs)</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        <tr><td>Capital Regular</td><td class="text-right" t-esc="'{:,.2f}'.format(d['cap_regular_bs'])"/></tr>
+                                        <tr><td>Capital Hipotecario / Especial</td><td class="text-right" t-esc="'{:,.2f}'.format(d['cap_hipotecario_bs'] + d['cap_hip_especial_bs'])"/></tr>
+                                        <tr><td>Interés Base Regular (0.7%)</td><td class="text-right" t-esc="'{:,.2f}'.format(d['interes_regular_bs'])"/></tr>
+                                        <tr><td>Interés Hipotecario</td><td class="text-right" t-esc="'{:,.2f}'.format(d['interes_hipotecario_bs'])"/></tr>
+                                        <tr><td>Fondo Contingencia + Hipotecario</td><td class="text-right" t-esc="'{:,.2f}'.format(d['fondo_cont_bs'] + d['fondo_hip_bs'])"/></tr>
+                                        <tr><td>Días Excedentes (D/E) + Com. COA</td><td class="text-right" t-esc="'{:,.2f}'.format(d['dias_excedentes_bs'] + d['comision_coa_bs'])"/></tr>
+                                        <tr style="background-color: #FEFCBF; font-weight: bold;">
+                                            <td>Remanente / Ajuste MINDEF</td>
+                                            <td class="text-right" t-esc="'{:,.2f}'.format(d['diferencia_ajuste_bs'])"/>
+                                        </tr>
+                                    </tbody>
+                                </table>
+                            </div>
+                        </div>
+
+                        <!-- BLOQUE 3: DETALLE DE EGRESOS -->
+                        <h4 style="color: #0F2537; border-bottom: 2px solid #0F2537; padding-bottom: 4px; margin-bottom: 8px; font-size: 12px;">
+                            3. DETALLE DE SOLICITUDES DE PRÉSTAMO (EGRESOS DEL PERIODO)
+                        </h4>
+                        <table class="table table-sm table-bordered" style="margin-bottom: 14px;">
+                            <thead style="background-color: #1B365D; color: #FFFFFF;">
+                                <tr>
+                                    <th>Solicitud</th>
+                                    <th>F. Aprob.</th>
+                                    <th>Socio</th>
+                                    <th>Estado Sol.</th>
+                                    <th class="text-right">Monto Prést. (Bs)</th>
+                                    <th>Asiento Egreso</th>
+                                    <th>Est. Asiento</th>
+                                    <th class="text-right">Contable (Bs)</th>
+                                    <th>Dictamen</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <tr t-foreach="a['egresos']" t-as="eg">
+                                    <td><strong t-esc="eg['code']"/></td>
+                                    <td t-esc="eg['date_approval']"/>
+                                    <td t-esc="eg['partner']"/>
+                                    <td t-esc="eg['state_label']"/>
+                                    <td class="text-right" t-esc="'{:,.2f}'.format(eg['amount_op'])"/>
+                                    <td t-esc="eg['move_name']"/>
+                                    <td t-esc="eg['move_state']"/>
+                                    <td class="text-right" t-esc="'{:,.2f}'.format(eg['amount_cont'])"/>
+                                    <td>
+                                        <span t-att-style="'color: #742A2A; font-weight: bold;' if eg['is_obs'] else 'color: #22543D;'" t-esc="eg['dictamen']"/>
+                                    </td>
+                                </tr>
+                                <tr t-if="not a['egresos']">
+                                    <td colspan="9" class="text-center text-muted">Sin solicitudes para mostrar bajo el filtro actual.</td>
+                                </tr>
+                            </tbody>
+                        </table>
+
+                        <!-- BLOQUE 4: DETALLE DE INGRESOS INDIVIDUALES -->
+                        <h4 style="color: #0F2537; border-bottom: 2px solid #0F2537; padding-bottom: 4px; margin-bottom: 8px; font-size: 12px;">
+                            4. DETALLE DE INGRESOS INDIVIDUALES (TRANSFERENCIAS, AMORTIZACIONES Y DEPÓSITOS)
+                        </h4>
+                        <table class="table table-sm table-bordered">
+                            <thead style="background-color: #1B365D; color: #FFFFFF;">
+                                <tr>
+                                    <th>Fecha Pago</th>
+                                    <th>Solicitud / Cuota</th>
+                                    <th>Socio</th>
+                                    <th>Modalidad</th>
+                                    <th class="text-right">Pagado (Bs)</th>
+                                    <th>Asiento</th>
+                                    <th>Est. Asiento</th>
+                                    <th class="text-right">Contable (Bs)</th>
+                                    <th>Dictamen</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <tr t-foreach="a['individuales']" t-as="ind">
+                                    <td t-esc="ind['date_payment']"/>
+                                    <td><span t-esc="ind['loan_code']"/> - <span t-esc="ind['cuota']"/></td>
+                                    <td t-esc="ind['partner']"/>
+                                    <td t-esc="ind['state_label']"/>
+                                    <td class="text-right" t-esc="'{:,.2f}'.format(ind['amount_op'])"/>
+                                    <td t-esc="ind['move_name']"/>
+                                    <td t-esc="ind['move_state']"/>
+                                    <td class="text-right" t-esc="'{:,.2f}'.format(ind['amount_cont'])"/>
+                                    <td>
+                                        <span t-att-style="'color: #742A2A; font-weight: bold;' if ind['is_obs'] else 'color: #22543D;'" t-esc="ind['dictamen']"/>
+                                    </td>
+                                </tr>
+                                <tr t-if="not a['individuales']">
+                                    <td colspan="9" class="text-center text-muted">Sin ingresos individuales para mostrar bajo el filtro actual.</td>
+                                </tr>
+                            </tbody>
+                        </table>
+
+                    </div>
+                </t>
+            </t>
+        </t>
+    </template>
+</odoo>

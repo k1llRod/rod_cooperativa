@@ -8,3 +8,4 @@ from . import form_finalized_loan
 from . import form_amortization
 from . import loan_refinance_confirm_wizard
 from . import mindef_loan_report_wizard
+from . import loan_audit_report_wizard
