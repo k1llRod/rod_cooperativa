@@ -53,7 +53,7 @@ class LoanAuditReportWizard(models.TransientModel):
     def _get_audit_data(self):
         """
         Motor central de auditoría: extrae y cruza Egresos, Planillas MINDEF
-        e Ingresos Individuales del mes seleccionado.
+        (con Versus rubro por rubro contra account.move) e Ingresos Individuales.
         """
         self.ensure_one()
         date_start, date_end = self._get_period_bounds()
@@ -80,7 +80,6 @@ class LoanAuditReportWizard(models.TransientModel):
         for loan in loans:
             move = loan.accounting_entry_id
             monto_op = round(loan.amount_loan or 0.0, 2)
-            # En el asiento de egreso (approve_egreso), el débito a account_loan_id es amount_loan
             monto_cont = 0.0
             if move and move.state != 'cancel':
                 monto_cont = round(sum(move.line_ids.mapped('debit')), 2)
@@ -88,7 +87,6 @@ class LoanAuditReportWizard(models.TransientModel):
             diff = round(monto_op - monto_cont, 2)
             es_activo = loan.state in active_loan_states
 
-            # Evaluación de auditoría
             if es_activo and not move:
                 dictamen = 'CRÍTICO: Sin asiento de egreso'
                 is_obs = True
@@ -140,9 +138,9 @@ class LoanAuditReportWizard(models.TransientModel):
             })
 
         # =====================================================================
-        # BLOQUE 2: INGRESOS POR PLANILLA MINISTERIO DE DEFENSA (wizard.loan)
+        # BLOQUE 2: INGRESOS POR PLANILLA MINISTERIO DE DEFENSA (VERSUS ASIENTO)
         # =====================================================================
-        mindef_states = ('ministry_defense', 'ministry_defense_warrantor', 'debt_settlement_mindef')
+        mindef_states = ('ministry_defense', 'ministry_defense_warrantor')
         mindef_payments = self.env['loan.payment'].search([
             ('period', '=', period_str),
             ('state', 'in', mindef_states),
@@ -152,7 +150,6 @@ class LoanAuditReportWizard(models.TransientModel):
             ('state', '=', 'not_discounted'),
         ])
 
-        # Agrupar pagos MINDEF por asiento contable vinculado (account_move_id)
         mindef_moves = mindef_payments.mapped('account_move_id')
         orphan_mindef = mindef_payments.filtered(lambda p: not p.account_move_id)
 
@@ -161,37 +158,117 @@ class LoanAuditReportWizard(models.TransientModel):
         tot_mindef_cont = 0.0
         obs_mindef_count = 0
 
-        # Desglose teórico acumulado de todas las cuotas MINDEF del periodo
-        reg_pay = mindef_payments.filtered(lambda x: x.with_guarantor in ('loan_guarantor', 'no_loan_guarantor'))
-        hip_pay = mindef_payments.filtered(lambda x: x.with_guarantor == 'mortgage')
-        hip_esp_pay = mindef_payments.filtered(lambda x: x.with_guarantor == 'mortgage_especial')
+        # Evaluamos el desglose operativo sobre las cuotas vinculadas a asientos de planilla
+        payments_in_moves = mindef_payments.filtered(lambda p: p.account_move_id)
+        reg_pay = payments_in_moves.filtered(lambda x: x.with_guarantor in ('loan_guarantor', 'no_loan_guarantor'))
+        hip_pay = payments_in_moves.filtered(lambda x: x.with_guarantor == 'mortgage')
+        hip_esp_pay = payments_in_moves.filtered(lambda x: x.with_guarantor == 'mortgage_especial')
+
+        op_ingreso = round(sum(payments_in_moves.mapped('amount_returned_coa')), 2)
+        op_cap_reg = round(sum(reg_pay.mapped('capital_index_initial_bolivianos')), 2)
+        op_cap_hip = round(sum(hip_pay.mapped('capital_index_initial_bolivianos')), 2)
+        op_cap_hip_esp = round(sum(hip_esp_pay.mapped('capital_index_initial_bolivianos')), 2)
+        op_int_reg = round(sum(reg_pay.mapped('interest_base_bolivianos')), 2)
+        op_int_hip = round(sum((hip_pay | hip_esp_pay).mapped('interest_base_mortgage_bs')), 2)
+        op_fc_reg = round(sum(reg_pay.mapped('res_social_bolivianos')), 2)
+        op_fc_hip = round(sum((hip_pay | hip_esp_pay).mapped('res_mortgage_bolivianos')), 2)
+        op_de = round(sum(payments_in_moves.mapped('interest_month_surpluy_bolivianos')), 2)
+        op_com_coa = round(sum(payments_in_moves.mapped('coa_commission_bs')), 2)
+
+        # Extraer montos contabilizados por código de cuenta desde los asientos vinculados
+        active_mindef_moves = mindef_moves.filtered(lambda m: m.state != 'cancel')
+        move_lines = active_mindef_moves.mapped('line_ids')
+
+        def _sum_account_credit(code_prefix):
+            lines = move_lines.filtered(lambda l: l.account_id.code and l.account_id.code.startswith(code_prefix))
+            return round(sum(lines.mapped('credit')), 2)
+
+        def _sum_account_debit(code_prefix):
+            lines = move_lines.filtered(lambda l: l.account_id.code and l.account_id.code.startswith(code_prefix))
+            return round(sum(lines.mapped('debit')), 2)
+
+        ct_ingreso = _sum_account_debit('1010103')          # BANCO UNIÓN S.A. CTA.CTE.
+        ct_cap_reg = _sum_account_credit('1010202001')      # AMORTIZACIÓN PRÉSTAMO REGULAR
+        ct_cap_hip = _sum_account_credit('1010204001')      # AMORTIZACIÓN PRÉSTAMO HIPOTECARIO
+        ct_int_reg = _sum_account_credit('4010101001')      # INTERESES GANADOS POR PRESTAMOS REGULAR
+        ct_fc_reg = _sum_account_credit('2020103002')       # FONDO POR CONTIGENCIA
+        ct_otros_ing = _sum_account_credit('4010101003')    # OTROS INGRESOS (D/E)
+        ct_custodia = _sum_account_credit('2020105001')     # FONDOS EN CUSTODIA (Ajuste MINDEF)
+
+        op_remanente = round(
+            op_ingreso - (
+                op_cap_reg + op_cap_hip + op_cap_hip_esp
+                + op_int_reg + op_int_hip + op_fc_reg + op_fc_hip + op_de
+            ),
+            2
+        )
+
+        versus_rows = [
+            {
+                'rubro': 'Total Ingreso Banco (1010103001)',
+                'operativo': op_ingreso,
+                'contable': ct_ingreso,
+                'diff': round(op_ingreso - ct_ingreso, 2),
+                'nota': 'Debe Banco vs amount_returned_coa',
+            },
+            {
+                'rubro': 'Capital Préstamos Regulares (1010202001)',
+                'operativo': op_cap_reg,
+                'contable': ct_cap_reg,
+                'diff': round(op_cap_reg - ct_cap_reg, 2),
+                'nota': 'Amortización capital regular',
+            },
+            {
+                'rubro': 'Capital Préstamos Hipotecarios (1010204001)',
+                'operativo': round(op_cap_hip + op_cap_hip_esp, 2),
+                'contable': ct_cap_hip,
+                'diff': round((op_cap_hip + op_cap_hip_esp) - ct_cap_hip, 2),
+                'nota': 'Amortización capital hipotecario',
+            },
+            {
+                'rubro': 'Interés Base Regular 0.7% (4010101001)',
+                'operativo': op_int_reg,
+                'contable': ct_int_reg,
+                'diff': round(op_int_reg - ct_int_reg, 2),
+                'nota': 'Intereses ganados préstamos regulares',
+            },
+            {
+                'rubro': 'Interés y Fondo Hipotecario (Sin cta. separada)',
+                'operativo': round(op_int_hip + op_fc_hip, 2),
+                'contable': 0.0,
+                'diff': round(op_int_hip + op_fc_hip, 2),
+                'nota': 'Informativo: interés/fondo hipotecario',
+            },
+            {
+                'rubro': 'Fondo por Contingencia 0.04% (2020103002)',
+                'operativo': op_fc_reg,
+                'contable': ct_fc_reg,
+                'diff': round(op_fc_reg - ct_fc_reg, 2),
+                'nota': 'Fondo por contingencia',
+            },
+            {
+                'rubro': 'Días Excedentes / Otros Ingresos (4010101003)',
+                'operativo': op_de,
+                'contable': ct_otros_ing,
+                'diff': round(op_de - ct_otros_ing, 2),
+                'nota': 'Interés días excedentes vs Otros Ingresos',
+            },
+            {
+                'rubro': 'Fondos en Custodia / Ajuste MINDEF (2020105001)',
+                'operativo': op_remanente,
+                'contable': ct_custodia,
+                'diff': round(op_remanente - ct_custodia, 2),
+                'nota': 'Remanente / diferencia planilla MINDEF',
+            },
+        ]
 
         distribucion_mindef = {
             'total_returned_coa': tot_mindef_op,
-            'cap_regular_bs': round(sum(reg_pay.mapped('capital_index_initial_bolivianos')), 2),
-            'cap_hipotecario_bs': round(sum(hip_pay.mapped('capital_index_initial_bolivianos')), 2),
-            'cap_hip_especial_bs': round(sum(hip_esp_pay.mapped('capital_index_initial_bolivianos')), 2),
-            'interes_regular_bs': round(sum(reg_pay.mapped('interest_base_bolivianos')), 2),
-            'interes_hipotecario_bs': round(sum((hip_pay | hip_esp_pay).mapped('interest_base_mortgage_bs')), 2),
-            'fondo_cont_bs': round(sum(reg_pay.mapped('res_social_bolivianos')), 2),
-            'fondo_hip_bs': round(sum((hip_pay | hip_esp_pay).mapped('res_mortgage_bolivianos')), 2),
-            'dias_excedentes_bs': round(sum(mindef_payments.mapped('interest_month_surpluy_bolivianos')), 2),
-            'comision_coa_bs': round(sum(mindef_payments.mapped('coa_commission_bs')), 2),
+            'versus_rows': versus_rows,
+            'comision_coa_bs': op_com_coa,
             'not_discounted_count': len(not_discounted_payments),
             'not_discounted_bs': round(sum(not_discounted_payments.mapped('amount_total_bs')), 2),
         }
-        suma_rubros = (
-            distribucion_mindef['cap_regular_bs']
-            + distribucion_mindef['cap_hipotecario_bs']
-            + distribucion_mindef['cap_hip_especial_bs']
-            + distribucion_mindef['interes_regular_bs']
-            + distribucion_mindef['interes_hipotecario_bs']
-            + distribucion_mindef['fondo_cont_bs']
-            + distribucion_mindef['fondo_hip_bs']
-            + distribucion_mindef['dias_excedentes_bs']
-            + distribucion_mindef['comision_coa_bs']
-        )
-        distribucion_mindef['diferencia_ajuste_bs'] = round(tot_mindef_op - suma_rubros, 2)
 
         for mv in mindef_moves:
             linked_pays = mindef_payments.filtered(lambda p: p.account_move_id.id == mv.id)
@@ -440,35 +517,40 @@ class LoanAuditReportWizard(models.TransientModel):
         ws1.write(7, 5, k['mindef_obs'] + k['indiv_obs'], fmt_sec)
         ws1.write(7, 6, '', fmt_sec)
 
-        # Cuadro de Distribución Contable Planilla MINDEF
-        ws1.merge_range('A10:D10', f"DISTRIBUCIÓN TEÓRICA VS PLANILLA MINDEF ({data['period']})", fmt_sec)
-        ws1.write(11, 0, 'Rubro Contable', fmt_header)
-        ws1.write(11, 1, 'Monto Operativo (Bs)', fmt_header)
-        ws1.write(11, 2, 'Nota de Auditoría', fmt_header)
+        # Cuadro Versus: Distribución Operativa vs Asiento Contable MINDEF
+        ws1.merge_range('A10:E10', f"VERSUS DISTRIBUCIÓN OPERATIVA VS ASIENTO CONTABLE ({data['period']})", fmt_sec)
+        ws1.set_row(10, 22)
+        ws1.set_row(11, 24)
+        ws1.write(11, 0, 'Rubro / Cuenta Contable', fmt_header)
+        ws1.write(11, 1, 'Operativo Planilla (Bs)', fmt_header)
+        ws1.write(11, 2, 'Asiento Contable (Bs)', fmt_header)
+        ws1.write(11, 3, 'Diferencia (Bs)', fmt_header)
+        ws1.write(11, 4, 'Estado / Nota', fmt_header)
 
         d = data['distribucion_mindef']
-        dist_items = [
-            ('Total Ingreso Planilla (amount_returned_coa)', d['total_returned_coa'], 'Base conciliada de planilla MINDEF'),
-            ('(-) Capital Préstamos Regulares', d['cap_regular_bs'], 'Cuenta Capital Regular'),
-            ('(-) Capital Préstamos Hipotecarios', d['cap_hipotecario_bs'], 'Cuenta Capital Hipotecario'),
-            ('(-) Capital Hipotecarios Especiales', d['cap_hip_especial_bs'], 'Verificar cuenta asignada en wizard_loan'),
-            ('(-) Interés Base Regular (0.7%)', d['interes_regular_bs'], 'Cuenta Interés 0.7%'),
-            ('(-) Interés Préstamos Hipotecarios', d['interes_hipotecario_bs'], 'Verificar cuenta interés hipotecario'),
-            ('(-) Fondo Contingencia Regular (0.04%)', d['fondo_cont_bs'], 'Cuenta Fondo Contingencia'),
-            ('(-) Fondo Préstamos Hipotecarios', d['fondo_hip_bs'], 'Verificar cuenta fondo hipotecario'),
-            ('(-) Interés Días Excedentes (D/E)', d['dias_excedentes_bs'], 'Cuenta Días Excedentes'),
-            ('(-) Comisión COA / MINDEF', d['comision_coa_bs'], 'Comisión calculada en cuotas'),
-            ('(=) Remanente / Ajuste Diferencia MINDEF', d['diferencia_ajuste_bs'], 'Monto enviado a Ajuste/Diferencia MINDEF'),
-            (f"Cuotas No Descontadas en Periodo ({d['not_discounted_count']})", d['not_discounted_bs'], 'Informativo: pasaron a gestión de mora'),
-        ]
-        for idx, item in enumerate(dist_items, start=12):
-            ws1.write(idx, 0, item[0], fmt_text)
-            ws1.write(idx, 1, item[1], fmt_num_bold if idx in (12, 22) else fmt_num)
-            ws1.write(idx, 2, item[2], fmt_text)
+        last_row_versus = 12
+        for idx, v in enumerate(d['versus_rows'], start=12):
+            last_row_versus = idx
+            ws1.set_row(idx, 20)
+            is_match = abs(v['diff']) < 0.05
+            ws1.write(idx, 0, v['rubro'], fmt_text)
+            ws1.write(idx, 1, v['operativo'], fmt_num_bold if idx == 12 else fmt_num)
+            ws1.write(idx, 2, v['contable'], fmt_num_bold if idx == 12 else fmt_num)
+            ws1.write(idx, 3, v['diff'], fmt_num)
+            ws1.write(idx, 4, 'CUADRADO' if is_match else f"DIF: {v['nota']}", fmt_ok if is_match else fmt_obs)
 
-        ws1.set_column('A:A', 42)
-        ws1.set_column('B:E', 22)
-        ws1.set_column('F:G', 22)
+        # Fila informativa de No Descontados
+        info_row = last_row_versus + 1
+        ws1.set_row(info_row, 20)
+        ws1.write(info_row, 0, f"Cuotas No Descontadas en Periodo ({d['not_discounted_count']})", fmt_text)
+        ws1.write(info_row, 1, d['not_discounted_bs'], fmt_num)
+        ws1.write(info_row, 2, 0.0, fmt_num)
+        ws1.write(info_row, 3, 0.0, fmt_num)
+        ws1.write(info_row, 4, 'Informativo: pasaron a gestión de mora', fmt_center)
+
+        ws1.set_column('A:A', 44)
+        ws1.set_column('B:E', 24)
+        ws1.set_column('F:G', 24)
 
         # ---------------------------------------------------------------------
         # PESTAÑA 2: EGRESOS (SOLICITUDES DE PRÉSTAMO)

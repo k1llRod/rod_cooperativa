@@ -47,7 +47,7 @@
                             </div>
                         </div>
 
-                        <!-- BLOQUE 0: RESUMEN EJECUTIVO DE CUADRE -->
+                        <!-- BLOQUE 1: RESUMEN EJECUTIVO DE CUADRE -->
                         <h4 style="color: #0F2537; border-bottom: 2px solid #0F2537; padding-bottom: 4px; margin-bottom: 8px; font-size: 12px;">
                             1. RESUMEN EJECUTIVO DE CONCILIACIÓN (OPERATIVO VS. CONTABILIDAD)
                         </h4>
@@ -110,12 +110,12 @@
                             </tbody>
                         </table>
 
-                        <!-- BLOQUE 2: PLANILLA MINDEF Y SU DISTRIBUCIÓN -->
+                        <!-- BLOQUE 2: PLANILLA MINDEF Y SU VERSUS CONTABLE -->
                         <h4 style="color: #0F2537; border-bottom: 2px solid #0F2537; padding-bottom: 4px; margin-bottom: 8px; font-size: 12px;">
-                            2. AUDITORÍA DE PLANILLA MINISTERIO DE DEFENSA Y DISTRIBUCIÓN POR RUBRO
+                            2. AUDITORÍA DE PLANILLA MINISTERIO DE DEFENSA Y VERSUS POR RUBRO CONTABLE
                         </h4>
                         <div class="row" style="margin-bottom: 14px;">
-                            <div class="col-7">
+                            <div class="col-6">
                                 <table class="table table-sm table-bordered">
                                     <thead style="background-color: #1B365D; color: #FFFFFF;">
                                         <tr>
@@ -144,24 +144,25 @@
                                     </tbody>
                                 </table>
                             </div>
-                            <div class="col-5">
+                            <div class="col-6">
                                 <table class="table table-sm table-bordered">
                                     <thead style="background-color: #2C5282; color: #FFFFFF;">
                                         <tr>
-                                            <th>Desglose Teórico Planilla</th>
-                                            <th class="text-right">Monto (Bs)</th>
+                                            <th>Rubro / Cuenta Contable</th>
+                                            <th class="text-right">Operativo (Bs)</th>
+                                            <th class="text-right">Asiento (Bs)</th>
+                                            <th class="text-right">Dif. (Bs)</th>
                                         </tr>
                                     </thead>
                                     <tbody>
-                                        <tr><td>Capital Regular</td><td class="text-right" t-esc="'{:,.2f}'.format(d['cap_regular_bs'])"/></tr>
-                                        <tr><td>Capital Hipotecario / Especial</td><td class="text-right" t-esc="'{:,.2f}'.format(d['cap_hipotecario_bs'] + d['cap_hip_especial_bs'])"/></tr>
-                                        <tr><td>Interés Base Regular (0.7%)</td><td class="text-right" t-esc="'{:,.2f}'.format(d['interes_regular_bs'])"/></tr>
-                                        <tr><td>Interés Hipotecario</td><td class="text-right" t-esc="'{:,.2f}'.format(d['interes_hipotecario_bs'])"/></tr>
-                                        <tr><td>Fondo Contingencia + Hipotecario</td><td class="text-right" t-esc="'{:,.2f}'.format(d['fondo_cont_bs'] + d['fondo_hip_bs'])"/></tr>
-                                        <tr><td>Días Excedentes (D/E) + Com. COA</td><td class="text-right" t-esc="'{:,.2f}'.format(d['dias_excedentes_bs'] + d['comision_coa_bs'])"/></tr>
-                                        <tr style="background-color: #FEFCBF; font-weight: bold;">
-                                            <td>Remanente / Ajuste MINDEF</td>
-                                            <td class="text-right" t-esc="'{:,.2f}'.format(d['diferencia_ajuste_bs'])"/>
+                                        <tr t-foreach="d['versus_rows']" t-as="vr">
+                                            <td><span t-esc="vr['rubro']"/></td>
+                                            <td class="text-right"><span t-esc="'{:,.2f}'.format(vr['operativo'])"/></td>
+                                            <td class="text-right"><span t-esc="'{:,.2f}'.format(vr['contable'])"/></td>
+                                            <td class="text-right">
+                                                <span t-att-style="'color: #742A2A; font-weight: bold;' if abs(vr['diff']) &gt;= 0.05 else 'color: #22543D; font-weight: bold;'"
+                                                      t-esc="'{:,.2f}'.format(vr['diff'])"/>
+                                            </td>
                                         </tr>
                                     </tbody>
                                 </table>
