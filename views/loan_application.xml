@@ -14,9 +14,12 @@
                     <field name="name"/>
                     <field name="partner_id"/>
                     <field name="type_loan"/>
+                    <field name="loan_currency_mode" optional="show" widget="badge"
+                           decoration-success="loan_currency_mode == 'bob'"
+                           decoration-muted="loan_currency_mode == 'usd'"/>
                     <field name="with_guarantor"/>
                     <field name="months_quantity"/>
-                    <field name="amount_loan_dollars"/>
+                    <field name="amount_loan_dollars" optional="hide"/>
                     <field name="amount_loan"/>
                     <field name="date_application"/>
                     <field name="date_approval"/>
@@ -29,9 +32,9 @@
                     <field name="guarantor_one" optional="show"/>
                     <field name="guarantor_two" optional="show"/>
                     <field name="code_loan" optional="hidden"/>
-                    <field name="balance_capital" optional="show"/>
+                    <field name="balance_capital" optional="hide"/>
                     <field name="balance_capital_bs" optional="show"/>
-                    <field name="balance_total_interest_month" />
+                    <field name="balance_total_interest_month" optional="hide"/>
                     <field name="balance_total_interest_month_bs" optional="show"/>
                     <field name="missing_payments" optional="hidden"/>
                     <field name="report_missing_payments"/>
@@ -75,7 +78,8 @@
                                     </span>
                                 </div>
                             </button>
-                            <button name="button_value_dolar" class="oe_stat_button" type="object" icon="fa-usd">
+                            <button name="button_value_dolar" class="oe_stat_button" type="object" icon="fa-usd"
+                                    attrs="{'invisible': [('loan_currency_mode', '=', 'bob')]}">
                                 <div class="o_field_widget o_stat_info">
                                     <span class="o_stat_value">
                                         <field string=" " name="value_dolar" widget="statinfo"/>
@@ -111,14 +115,15 @@
                             <group string="General">
                                 <!--                                <field name="type_loan" attrs="{'readonly': ['|',('state','=','progress'),('state','=','done'),('state','=','init')]}"/>-->
                                 <field name="type_loan" readonly="1"/>
+                                <field name="loan_currency_mode" attrs="{'readonly': [('state', '!=', 'init')]}"/>
                                 <field name="with_guarantor" attrs="{'readonly': ['|',('state','=','progress'),('state','=','done')],
                                                                     'invisible': [('type_loan','=','emergency')]}"/>
                                 <field name="partner_id" readonly="1"/>
                                 <field name="partner_status_especific" />
                                 <field name="refinance_loan_id" readonly="1" attrs="{'invisible': [('refinance_loan_id','=',False)]}"/>
-                                <field name="amount_devolution"  attrs="{'invisible': [('refinance_loan_id','=',False)]}"/>
-                                <field name="amount_devolution_bs"  attrs="{'invisible': [('refinance_loan_id','=',False)]}"/>
-                                <field name="interest_day_rest" attrs="{'invisible': [('refinance_loan_id','=',False)]}"/>
+                                <field name="amount_devolution" attrs="{'invisible': ['|', ('refinance_loan_id','=',False), ('loan_currency_mode','=','bob')]}"/>
+                                <field name="amount_devolution_bs" attrs="{'invisible': [('refinance_loan_id','=',False)]}"/>
+                                <field name="interest_day_rest" attrs="{'invisible': ['|', ('refinance_loan_id','=',False), ('loan_currency_mode','=','bob')]}"/>
                                 <field name="interest_day_rest_bs" attrs="{'invisible': [('refinance_loan_id','=',False)]}"/>
                                 <field name="category_partner" attrs="{'invisible':[('partner_id', '=', False)]}"/>
                                 <field name="code_contact"/>
@@ -160,13 +165,13 @@
                                                                                                                 'readonly': ['|',('state','=','progress'),('state','=','done')]}"
                                        options="{'no_create': True, 'no_create_edit': True,'no_quick_create': True}"
                                 />
-                                <field name="currency_id" invisible="1" groups="base.group_multi_currency"/>
-                                <field name="currency_id_dollar" invisible="1" groups="base.group_multi_currency"/>
+                                <field name="currency_id" invisible="1"/>
+                                <field name="currency_id_dollar" invisible="1"/>
                                 <field name="months_quantity"
                                        attrs="{'readonly': ['|',('state','=','progress'),('state','=','done')],
                                                 'required': True}"/>
                                 <field name="amount_loan_dollars"
-                                       attrs="{'readonly': ['|', ('state','=','progress'), ('state','=','done')], 'required': True}"/>
+                                       attrs="{'readonly': ['|', ('state','=','progress'), ('state','=','done')], 'invisible': [('loan_currency_mode', '=', 'bob')], 'required': [('loan_currency_mode', '=', 'usd')]}"/>
                                 <field name="amount_loan"
                                        attrs="{'readonly': ['|', ('state','=','progress'), ('state','=','done')], 'required': True}"/>
 
@@ -186,9 +191,10 @@
                                 <!--                                <field name="index_loan_bs" readonly="1" widget="monetary" />-->
                                 <field name="amount_min_def" readonly="1"/>
                                 <field name="fixed_fee" readonly="1" widget="monetary"
-                                       options="{'currency_field': 'currency_id_dollar'}"/>
+                                       options="{'currency_field': 'currency_id_dollar'}"
+                                       attrs="{'invisible': [('loan_currency_mode', '=', 'bob')]}"/>
                                 <field name="fixed_fee_bs" readonly="1" widget="monetary"/>
-                                <field name="total_fixed_fee"/>
+                                <field name="total_fixed_fee" attrs="{'invisible': [('loan_currency_mode', '=', 'bob')]}"/>
                                 <field name="pay_slip_balance" readonly="1"/>
                                 <field name="surplus_days"/>
                                 <field name="interest_month_surpluy"/>
@@ -200,20 +206,20 @@
                                 <field name="special_case_glosa"/>
                             </group>
                             <group string="Valores">
-                                <field name="balance_capital" />
+                                <field name="balance_capital" attrs="{'invisible': [('loan_currency_mode', '=', 'bob')]}"/>
                                 <field name="balance_capital_bs"/>
                                 <field name="balance_capital_auxiliar" />
-                                <field name="balance_total_interest_month" />
+                                <field name="balance_total_interest_month" attrs="{'invisible': [('loan_currency_mode', '=', 'bob')]}"/>
                                 <field name="balance_total_interest_month_bs"/>
                                 <field name="balance_total_interest_month_auxiliar"/>
                                 <field name="loan_historical_coaa"/>
                                 <field name="flag_collect_guarantors" widget="boolean_toggle"/>
                             </group>
                             <group string="Monto maximo de prestamo">
-                                <field name="balance_capital" />
-                                <field name="balance_capital_scheduled" class="text-danger" attrs="{'invisible': [('balance_capital_scheduled','&lt;=','0')]}" />
+                                <field name="balance_capital" attrs="{'invisible': [('loan_currency_mode', '=', 'bob')]}"/>
+                                <field name="balance_capital_scheduled" class="text-danger" attrs="{'invisible': ['|', ('balance_capital_scheduled','&lt;=','0'), ('loan_currency_mode','=','bob')]}" />
                                 <field name="balance_capital_scheduled_bs" class="text-danger" attrs="{'invisible': [('balance_capital_scheduled','&lt;=','0')]}" />
-                                <field name="balance_total_interest_month_scheduled" class="text-danger" attrs="{'invisible': [('balance_capital_scheduled','&lt;=','0')]}" />
+                                <field name="balance_total_interest_month_scheduled" class="text-danger" attrs="{'invisible': ['|', ('balance_capital_scheduled','&lt;=','0'), ('loan_currency_mode','=','bob')]}" />
                                 <field name="balance_total_interest_month_scheduled_bs" class="text-danger" attrs="{'invisible': [('balance_capital_scheduled','&lt;=','0')]}" />
                             </group>
                             <group string="Informe faltantes">
@@ -223,9 +229,9 @@
                                 <field name="ending_date_period" />
                                 <field name="last_payment_id"/>
                                 <field name="state_last_payment"/>
-                                <field name="last_capital_index_initial"/>
+                                <field name="last_capital_index_initial" attrs="{'invisible': [('loan_currency_mode', '=', 'bob')]}"/>
                                 <field name="last_capital_index_initial_bolivianos"/>
-                                <field name="last_interest_month_surpluy"/>
+                                <field name="last_interest_month_surpluy" attrs="{'invisible': [('loan_currency_mode', '=', 'bob')]}"/>
                                 <field name="last_interest_month_surpluy_bolivianos"/>
                             </group>
                         </group>
@@ -239,67 +245,67 @@
                                           class="o_tabla_prestamos"
                                     >
                                         <field name="company_id" invisible="1"/>
-                                        <field name="currency_id" invisible="1" groups="base.group_multi_currency"/>
-                                        <field name="currency_id_dollar" invisible="1" groups="base.group_multi_currency"/>
+                                        <field name="currency_id" invisible="1"/>
+                                        <field name="currency_id_dollar" invisible="1"/>
                                         <field name="name"/>
                                         <field name="date" />
                                         <field name="period" />
                                         <field name="date_payment"/>
-                                        <field name="capital_initial" />
+                                        <field name="capital_initial" attrs="{'column_invisible': [('parent.loan_currency_mode', '=', 'bob')]}"/>
                                         <field name="capital_initial_bs"/>
-                                        <field name="capital_index_initial" sum="Total"/>
+                                        <field name="capital_index_initial" attrs="{'column_invisible': [('parent.loan_currency_mode', '=', 'bob')]}" sum="Total"/>
                                         <field name="capital_index_initial_bolivianos" sum="Total" class="col_fondo_verde"/>
 
                                         <!-- Columnas para Garante y Sin Garante -->
                                         <field name="interest_base"
-                                               attrs="{'column_invisible': [('parent.with_guarantor', 'not in', ['loan_guarantor', 'no_loan_guarantor'])]}"
+                                               attrs="{'column_invisible': ['|', ('parent.loan_currency_mode', '=', 'bob'), ('parent.with_guarantor', 'not in', ['loan_guarantor', 'no_loan_guarantor'])]}"
                                                sum="Total"/>
                                         <field name="interest_base_bolivianos"
                                                attrs="{'column_invisible': [('parent.with_guarantor', 'not in', ['loan_guarantor', 'no_loan_guarantor'])]}"
-                                               optional="hidden" sum="Total" class="col_fondo_verde"/>
+                                               optional="show" sum="Total" class="col_fondo_verde"/>
                                         <field name="res_social"
-                                               attrs="{'column_invisible': [('parent.with_guarantor', 'not in', ['loan_guarantor', 'no_loan_guarantor'])]}"
+                                               attrs="{'column_invisible': ['|', ('parent.loan_currency_mode', '=', 'bob'), ('parent.with_guarantor', 'not in', ['loan_guarantor', 'no_loan_guarantor'])]}"
                                                sum="Total"/>
                                         <field name="res_social_bolivianos"
                                                attrs="{'column_invisible': [('parent.with_guarantor', 'not in', ['loan_guarantor', 'no_loan_guarantor'])]}"
-                                               optional="hidden" sum="Total" class="col_fondo_verde"/>
+                                               optional="show" sum="Total" class="col_fondo_verde"/>
                                         <field name="interest"
-                                               attrs="{'column_invisible': [('parent.with_guarantor', 'not in', ['loan_guarantor', 'no_loan_guarantor'])]}"
+                                               attrs="{'column_invisible': ['|', ('parent.loan_currency_mode', '=', 'bob'), ('parent.with_guarantor', 'not in', ['loan_guarantor', 'no_loan_guarantor'])]}"
                                                sum="Total"/>
                                         <field name="interest_bolivianos"
                                                attrs="{'column_invisible': [('parent.with_guarantor', 'not in', ['loan_guarantor', 'no_loan_guarantor'])]}"
-                                               optional="hidden" sum="Total" class="col_fondo_verde"/>
+                                               optional="show" sum="Total" class="col_fondo_verde"/>
 
                                         <!-- Columnas para Hipotecario e Hipotecario Especial -->
                                         <field name="interest_base_mortgage"
-                                               attrs="{'column_invisible': [('parent.with_guarantor', 'not in', ['mortgage', 'mortgage_especial'])]}"
+                                               attrs="{'column_invisible': ['|', ('parent.loan_currency_mode', '=', 'bob'), ('parent.with_guarantor', 'not in', ['mortgage', 'mortgage_especial'])]}"
                                                sum="Total"/>
                                         <field name="interest_base_mortgage_bs"
                                                attrs="{'column_invisible': [('parent.with_guarantor', 'not in', ['mortgage', 'mortgage_especial'])]}"
                                                sum="Total" class="col_fondo_verde"/>
                                         <field name="interest_mortgage"
-                                               attrs="{'column_invisible': [('parent.with_guarantor', 'not in', ['mortgage', 'mortgage_especial'])]}"
+                                               attrs="{'column_invisible': ['|', ('parent.loan_currency_mode', '=', 'bob'), ('parent.with_guarantor', 'not in', ['mortgage', 'mortgage_especial'])]}"
                                                sum="Total"/>
                                         <field name="interest_mortgage_bs"
                                                attrs="{'column_invisible': [('parent.with_guarantor', 'not in', ['mortgage', 'mortgage_especial'])]}"
                                                sum="Total" class="col_fondo_verde"/>
                                         <field name="res_mortgage"
-                                               attrs="{'column_invisible': [('parent.with_guarantor', 'not in', ['mortgage', 'mortgage_especial'])]}"
+                                               attrs="{'column_invisible': ['|', ('parent.loan_currency_mode', '=', 'bob'), ('parent.with_guarantor', 'not in', ['mortgage', 'mortgage_especial'])]}"
                                                sum="Total" optional="show"/>
                                         <field name="res_mortgage_bolivianos"
                                                attrs="{'column_invisible': [('parent.with_guarantor', 'not in', ['mortgage', 'mortgage_especial'])]}"
                                                sum="Total" optional="show" class="col_fondo_verde"/>
                                         <!--                                        <field name="interest_mortgage_bolivianos" attrs="{'column_invisible': [('parent.with_guarantor','!=','mortgage')]}" sum="Total"/>-->
-                                        <field name="mount" sum="Total"/>
+                                        <field name="mount" attrs="{'column_invisible': [('parent.loan_currency_mode', '=', 'bob')]}" sum="Total"/>
                                         <field name="mount_bs" sum="Total" class="col_fondo_verde"/>
-                                        <field name="balance_capital"/>
+                                        <field name="balance_capital" attrs="{'column_invisible': [('parent.loan_currency_mode', '=', 'bob')]}"/>
                                         <field name="balance_capital_bs" class="col_fondo_verde"/>
-                                        <field name="interest_month_surpluy" sum="Total"/>
-                                        <field name="interest_month_surpluy_bolivianos" sum="Total" optional="hidden" class="col_fondo_verde"/>
-                                        <field name="percentage_amount_min_def" sum="Total"/>
-                                        <field name="percentage_amount_min_def_bolivianos" sum="Total" optional="hidden" class="col_fondo_verde"/>
+                                        <field name="interest_month_surpluy" attrs="{'column_invisible': [('parent.loan_currency_mode', '=', 'bob')]}" sum="Total"/>
+                                        <field name="interest_month_surpluy_bolivianos" sum="Total" optional="show" class="col_fondo_verde"/>
+                                        <field name="percentage_amount_min_def" attrs="{'column_invisible': [('parent.loan_currency_mode', '=', 'bob')]}" sum="Total"/>
+                                        <field name="percentage_amount_min_def_bolivianos" sum="Total" optional="show" class="col_fondo_verde"/>
                                         <field name="commission_min_def" sum="Total" optional="hidden"/>
-                                        <field name="amount_total" sum="Total"/>
+                                        <field name="amount_total" attrs="{'column_invisible': [('parent.loan_currency_mode', '=', 'bob')]}" sum="Total"/>
                                         <field name="amount_total_bs" sum="Total" class="col_fondo_verde"/>
                                         <field name="amount_payment" optional="hidden" sum="Total"/>
                                         <field name="amount_returned_coa" optional="hidden" sum="Total" class="col_fondo_verde"/>
@@ -405,11 +411,18 @@
                     <filter name="state_progress"
                             string="En proceso"
                             domain="[('state', '=', 'progress')]"/>
+                    <filter name="currency_bob"
+                            string="Bolivianos"
+                            domain="[('loan_currency_mode', '=', 'bob')]"/>
+                    <filter name="currency_usd"
+                            string="Dólares (Histórico)"
+                            domain="[('loan_currency_mode', '=', 'usd')]"/>
                     <filter string="Fecha de aprobacion" name="date_approval" date="date_approval"/>
                     <separator/>
                     <group expand="0" string="Group By">
                         <filter string="Fecha de aprobacion" name="by_date" domain="[]" context="{'group_by': 'date_approval'}" help="Journal Entries by Date"/>
                         <filter string="Tipo de Prestamo" name="by_with_guarantor" domain="[]" context="{'group_by': 'with_guarantor'}"/>
+                        <filter string="Moneda del préstamo" name="by_loan_currency_mode" domain="[]" context="{'group_by': 'loan_currency_mode'}"/>
                         <filter string="Estado" name="by_state" domain="[]" context="{'group_by': 'state'}"/>
                     </group>
 

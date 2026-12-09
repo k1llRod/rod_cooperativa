@@ -9,6 +9,12 @@ class FinalizedLoan(models.Model):
 
     name = fields.Char(string='Codigo')
     loan_application_id = fields.Many2one('loan.application', string='Codigo Prestamo')
+    loan_currency_mode = fields.Selection(
+        related='loan_application_id.loan_currency_mode',
+        string='Moneda del préstamo',
+        store=True,
+        readonly=True,
+    )
     date_finalize = fields.Date(string='Fecha de Finalizacion', required=True, default=fields.Date.context_today,
                                 track_visibility='onchange')
     amount_loan_dollars_initial = fields.Float(string='Monto de prestamo inicial en $')

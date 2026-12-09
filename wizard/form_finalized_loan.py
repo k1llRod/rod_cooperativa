@@ -7,6 +7,11 @@ class FormFinalizedLoan(models.TransientModel):
 
     # name = fields.Char(string = 'name')
     loan_application_id = fields.Many2one('loan.application', string='Codigo Prestamo')
+    loan_currency_mode = fields.Selection(
+        related='loan_application_id.loan_currency_mode',
+        string='Moneda del préstamo',
+        readonly=True,
+    )
     date_finalize = fields.Date(string='Fecha de Finalizacion', required=True, default=fields.Date.context_today)
     amount_loan_dollars_initial = fields.Float(string='Monto de prestamo inicial en dolares')
     amount_loan_initial = fields.Float(string='Monto de prestamo inicial')
@@ -37,14 +42,16 @@ class FormFinalizedLoan(models.TransientModel):
     @api.depends('balance_capital', 'balance_total_interest_month')
     def _compute_calculate_total(self):
         for record in self:
+            rate = record.loan_application_id._get_exchange_rate() if record.loan_application_id else 1.0
             record.balance_total = record.balance_capital + record.balance_total_interest_month
-            record.balance_total_bolivianos = record.balance_total * 6.96
+            record.balance_total_bolivianos = record.balance_total * rate
 
     @api.depends('balance_capital', 'balance_total_interest_month')
     def _compute_calculate_dollar(self):
         for record in self:
-            record.balance_capital_bolivianos = record.balance_capital * 6.96
-            record.balance_total_interest_month_bolivianos = record.balance_total_interest_month * 6.96
+            rate = record.loan_application_id._get_exchange_rate() if record.loan_application_id else 1.0
+            record.balance_capital_bolivianos = record.balance_capital * rate
+            record.balance_total_interest_month_bolivianos = record.balance_total_interest_month * rate
 
     def action_confirm(self):
         if self.loan_application_id.state != 'progress':

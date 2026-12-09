@@ -5,22 +5,22 @@ class FormRefinance(models.TransientModel):
     _name = 'form.refinance'
 
     name = fields.Char(string='Codigo de refinancimiento', default='Nuevo')
-    capital_initial = fields.Float(string='Monto de prestamo inicial')
-    capital_rest = fields.Float(string='Capital Restante')
-    capital_rest_scheduled = fields.Float(string='Capital restante programado')
+    capital_initial = fields.Float(string='Monto de prestamo inicial (Bs)')
+    capital_rest = fields.Float(string='Capital Restante (Bs)')
+    capital_rest_scheduled = fields.Float(string='Capital restante programado (Bs)')
     quantity_month_initial = fields.Integer(string='Cantidad de meses inicial')
-    interest_days_rest = fields.Float(string='Días de Interés Restantes')
-    interest_days_rest_scheduled = fields.Float(string='Días de Interés Restantes Programados')
-    total_capital_rest = fields.Float(string='Total Capital Restante')
-    amount_refinance = fields.Float(string='Monto a Refinanciar', required=True)
+    interest_days_rest = fields.Float(string='Días de Interés Restantes (Bs)')
+    interest_days_rest_scheduled = fields.Float(string='Días de Interés Restantes Programados (Bs)')
+    total_capital_rest = fields.Float(string='Total Capital Restante (Bs)')
+    amount_refinance = fields.Float(string='Monto a Refinanciar (Bs)', required=True)
     month_refinance = fields.Integer(string='Meses a Refinanciar', required=True)
     date_refinance = fields.Date(string='Fecha de Refinanciamiento', required=True)
     date_initial_loan = fields.Date(string='Fecha de inicio del prestamo')
     data_loan_id = fields.Many2one('loan.application', string='Datos del prestamo')
-    amount_delivered = fields.Float(string='Monto a entregar' ,compute='_compute_amount_delivered', store=True)
+    amount_delivered = fields.Float(string='Monto a entregar (Bs)', compute='_compute_amount_delivered', store=True)
 
-    fixed_fee = fields.Float(string='Cuota fija ($)', compute='_compute_index_loan_fixed_fee')
-    index_loan = fields.Float(string='Indice de prestamo ($)', compute='_compute_index_loan_fixed_fee')
+    fixed_fee = fields.Float(string='Cuota fija (Bs)', compute='_compute_index_loan_fixed_fee')
+    index_loan = fields.Float(string='Indice de prestamo (Bs)', compute='_compute_index_loan_fixed_fee')
     index_loan_bs = fields.Float(string='Indice de prestamo (Bs)')
     contingency_fund = fields.Float(string='Fondo de contingencia %', default=lambda self: float(
         self.env['ir.config_parameter'].sudo().get_param('rod_cooperativa.contingency_fund')))
@@ -108,13 +108,18 @@ class FormRefinance(models.TransientModel):
         new_loan = self.env['loan.application'].create({
             'name': self.name,
             'type_loan': 'regular',
+            'loan_currency_mode': 'bob',
+            'value_dolar': 1.0,
             'partner_id': self.data_loan_id.partner_id.id,
             'months_quantity': self.month_refinance,
+            'amount_loan': self.amount_refinance,
             'amount_loan_dollars': self.amount_refinance,
             'date_application': self.date_refinance,
             'refinance_loan_id': self.data_loan_id.id,
             'amount_devolution': self.amount_delivered,
+            'amount_devolution_bs': self.amount_delivered,
             'interest_day_rest': self.interest_days_rest,
+            'interest_day_rest_bs': self.interest_days_rest,
             'total_interest_month_surpluy': self.interest_days_rest,
             # No asignamos cuentas aquí para no pelear con onchanges
             'state': 'init',

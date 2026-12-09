@@ -44,15 +44,16 @@
                                     </h1>
                                 </div>
                                 <field name="loan_application_id" readonly="1"/>
+                                <field name="loan_currency_mode" readonly="1"/>
                                 <field name="date_finalize" />
-                                <field name="amount_loan_dollars_initial" />
+                                <field name="amount_loan_dollars_initial" attrs="{'invisible': [('loan_currency_mode', '=', 'bob')]}"/>
                                 <field name="amount_loan_initial" />
                                 <field name="payment_count" />
-                                <field name="balance_capital_dollar" />
+                                <field name="balance_capital_dollar" attrs="{'invisible': [('loan_currency_mode', '=', 'bob')]}"/>
                                 <field name="balance_capital_bolivianos" />
-                                <field name="balance_total_interest_month" />
+                                <field name="balance_total_interest_month" attrs="{'invisible': [('loan_currency_mode', '=', 'bob')]}"/>
                                 <field name="balance_total_interest_month_bolivianos" />
-                                <field name="total_payment"/>
+                                <field name="total_payment" attrs="{'invisible': [('loan_currency_mode', '=', 'bob')]}"/>
                                 <field name="total_payment_bolivianos"/>
                                 <field name="state_payment"/>
                             </group>

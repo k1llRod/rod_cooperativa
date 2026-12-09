@@ -1,5 +1,6 @@
 import calendar
 from odoo import api, fields, models, tools, _
+from odoo.tools import sql
 
 from datetime import datetime, timedelta, date
 from odoo.exceptions import UserError, ValidationError
@@ -65,6 +66,13 @@ class LoanApplication(models.Model):
     # Moneda USD fija
     currency_id_dollar = fields.Many2one('res.currency', string='Moneda (USD)',
                                          default=lambda self: self.env.ref('base.USD'), readonly=True)
+    loan_currency_mode = fields.Selection(
+        [('usd', 'Dólares (Histórico)'), ('bob', 'Bolivianos')],
+        string='Moneda del préstamo',
+        default='bob',
+        required=True,
+        tracking=True,
+    )
 
     amount_loan = fields.Monetary(string='Monto de préstamo (Bolivianos)', currency_field='currency_id')
     amount_loan_dollars = fields.Monetary(string='Monto de préstamo (Dólares)', currency_field='currency_id_dollar')
@@ -150,6 +158,38 @@ class LoanApplication(models.Model):
     account_surpluy_days = fields.Many2one('account.account', string='Interes dias excedentes', domain=[('deprecated','=',False)])
 
     finalized_loan_id = fields.One2many('finalized.loan', 'loan_application_id', string='Prestamos finalizados')
+
+    def _auto_init(self):
+        if sql.table_exists(self.env.cr, self._table) and not sql.column_exists(
+            self.env.cr, self._table, 'loan_currency_mode'
+        ):
+            sql.create_column(self.env.cr, self._table, 'loan_currency_mode', 'varchar')
+            self.env.cr.execute(
+                "UPDATE %s SET loan_currency_mode = 'usd' WHERE loan_currency_mode IS NULL" % self._table
+            )
+        return super(LoanApplication, self)._auto_init()
+
+    def _get_usd_rate(self):
+        dollar = self.env['res.currency'].search([('name', '=', 'USD')], limit=1)
+        return round(dollar.inverse_rate, 2) if dollar and dollar.inverse_rate else 6.96
+
+    def _get_exchange_rate(self):
+        self.ensure_one()
+        if self.loan_currency_mode == 'bob':
+            return 1.0
+        if self.value_dolar:
+            return self.value_dolar
+        return self._get_usd_rate()
+
+    @api.onchange('loan_currency_mode')
+    def _onchange_loan_currency_mode(self):
+        for rec in self:
+            if rec.loan_currency_mode == 'bob':
+                rec.value_dolar = 1.0
+            else:
+                rec.value_dolar = rec._get_usd_rate()
+            if rec.amount_loan:
+                rec.amount_loan_dollars = rec.amount_loan / rec._get_exchange_rate()
     @api.depends('accounting_entry_id')
     def _compute_nro_cheque(self):
         for rec in self:
@@ -213,11 +253,15 @@ class LoanApplication(models.Model):
     @api.onchange('amount_loan')
     def _onchange_amount_dollars(self):
         for record in self:
-            record.amount_loan_dollars = record.amount_loan / record.value_dolar
+            rate = record._get_exchange_rate()
+            record.amount_loan_dollars = record.amount_loan / rate
+            if record.loan_currency_mode == 'bob':
+                record.fixed_fee = record.amount_loan_dollars * record.index_loan
+                record.fixed_fee_bs = record.fixed_fee
+                record.pay_slip_balance = record.fixed_fee_bs * (100 / 40)
 
     def _compute_set_dollar(self):
-        dollar = self.env['res.currency'].search([('name', '=', 'USD')], limit=1)
-        return round(dollar.inverse_rate, 2)
+        return 1.0
 
     def _default_interest_monthly(self):
         return float(self.env['ir.config_parameter'].sudo().get_param('rod_cooperativa.monthly_interest'))
@@ -256,8 +300,11 @@ class LoanApplication(models.Model):
             self.index_loan = 0
 
     def button_value_dolar(self):
-        dollar = self.env['res.currency'].search([('name', '=', 'USD')], limit=1)
-        self.value_dolar = round(dollar.inverse_rate, 2)
+        for rec in self:
+            if rec.loan_currency_mode == 'bob':
+                rec.value_dolar = 1.0
+            else:
+                rec.value_dolar = rec._get_usd_rate()
 
     # Valores por default y constantes
     value_dolar = fields.Float(default=_compute_set_dollar)
@@ -324,7 +371,7 @@ class LoanApplication(models.Model):
     @api.onchange('amount_loan_dollars')
     def _compute_change_dollars_bolivian(self):
         for rec in self:
-            rec.amount_loan = rec.amount_loan_dollars * rec.value_dolar
+            rec.amount_loan = rec.amount_loan_dollars * rec._get_exchange_rate()
 
     def approve_loan(self):
         commission_obj = self.env['ir.config_parameter'].sudo()
@@ -462,6 +509,12 @@ class LoanApplication(models.Model):
     def create(self, vals):
         name = self.env['ir.sequence'].next_by_code('loan.application')
         vals['name'] = name
+        if vals.get('loan_currency_mode', 'bob') == 'bob':
+            vals.setdefault('value_dolar', 1.0)
+            if vals.get('amount_loan') and not vals.get('amount_loan_dollars'):
+                vals['amount_loan_dollars'] = vals['amount_loan']
+            elif vals.get('amount_loan_dollars') and not vals.get('amount_loan'):
+                vals['amount_loan'] = vals['amount_loan_dollars']
         if vals.get('guarantor', False):
             for rec in vals.get('guarantor')[0][0]:
                 name_guarantor = self.env['res.partner'].browse(rec).name
@@ -493,13 +546,21 @@ class LoanApplication(models.Model):
     @api.onchange('partner_id')
     def _onchange_partner_id(self):
         for rec in self:
-            rec.months_quantity = rec.partner_id.category_partner_id.months if rec.partner_id.category_partner_id else 0
-            rec.amount_loan_dollars = rec.partner_id.category_partner_id.limit_amount_dollars if rec.partner_id.category_partner_id else 0
+            cat = rec.partner_id.category_partner_id
+            rec.months_quantity = cat.months if cat else 0
+            if rec.loan_currency_mode == 'bob':
+                amount_bs = cat.max_limit_amount if cat else 0
+                rec.amount_loan = amount_bs
+                rec.amount_loan_dollars = amount_bs
+            else:
+                rec.amount_loan_dollars = getattr(
+                    cat, 'limit_amount_dollars', getattr(cat, 'max_limit_amount_dollars', 0)
+                ) if cat else 0
 
     @api.depends('fixed_fee')
     def _compute_index_loan_fixed_fee_bs(self):
         for rec in self:
-            rec.fixed_fee_bs = rec.fixed_fee * rec.value_dolar
+            rec.fixed_fee_bs = rec.fixed_fee * rec._get_exchange_rate()
 
     def return_draft(self):
         self.state = 'init'
@@ -513,12 +574,21 @@ class LoanApplication(models.Model):
 
     def refinance(self):
         id = self.id
-        auxiliar = self.balance_total_interest_month_scheduled if self.balance_total_interest_month_scheduled > 0 else self.balance_total_interest_month
-        auxiliar_balance = self.balance_capital_scheduled if self.balance_capital_scheduled > 0 else self.balance_capital
+        rate = self._get_exchange_rate()
+        auxiliar = (
+            self.balance_total_interest_month_scheduled_bs
+            if self.balance_total_interest_month_scheduled_bs > 0
+            else self.balance_total_interest_month_bs
+        )
+        auxiliar_balance = (
+            self.balance_capital_scheduled_bs
+            if self.balance_capital_scheduled_bs > 0
+            else self.balance_capital_bs
+        )
         if self.balance_total_interest_month_auxiliar > 0:
-            auxiliar = self.balance_total_interest_month_auxiliar
+            auxiliar = round(self.balance_total_interest_month_auxiliar * rate, 2)
         if self.balance_capital_auxiliar > 0:
-            auxiliar_balance = self.balance_capital_auxiliar
+            auxiliar_balance = round(self.balance_capital_auxiliar * rate, 2)
 
         return {
             'name': 'Formulario de refinanciamiento',
@@ -528,12 +598,12 @@ class LoanApplication(models.Model):
             'view_type': 'form',
             'target': 'new',
             'context': {
-                'default_capital_initial': self.amount_loan_dollars,
+                'default_capital_initial': round(self.amount_loan, 2),
                 'default_data_loan_id': id,
-                'default_capital_rest': auxiliar_balance,
-                'default_capital_rest_scheduled': self.balance_capital_scheduled,
-                'default_interest_days_rest_scheduled': self.balance_total_interest_month_scheduled,
-                'default_interest_days_rest': auxiliar,
+                'default_capital_rest': round(auxiliar_balance, 2),
+                'default_capital_rest_scheduled': round(self.balance_capital_scheduled_bs, 2),
+                'default_interest_days_rest_scheduled': round(self.balance_total_interest_month_scheduled_bs, 2),
+                'default_interest_days_rest': round(auxiliar, 2),
                 'default_quantity_month_initial': self.months_quantity,
             },
         }
@@ -688,11 +758,11 @@ class LoanApplication(models.Model):
 
     @api.onchange('interest_day_rest')
     def _onchange_interest_day_rest(self):
-        self.interest_day_rest_bs = self.interest_day_rest * self.value_dolar
+        self.interest_day_rest_bs = self.interest_day_rest * self._get_exchange_rate()
 
     @api.onchange('amount_devolution')
     def _onchange_amount_devolution(self):
-        self.amount_devolution_bs = self.amount_devolution * self.value_dolar
+        self.amount_devolution_bs = self.amount_devolution * self._get_exchange_rate()
     def action_wizard_report_xlsx(self):
         return {
             'name': 'Generar reportes Excel',
@@ -789,40 +859,47 @@ class LoanApplication(models.Model):
                                        })
                         val.append(data)
 
+                currency_lbl = "BS." if record.loan_currency_mode == 'bob' else "$US"
+                glosa_amount = record.amount_loan if record.loan_currency_mode == 'bob' else record.amount_loan_dollars
+                glosa_fee = (
+                    round(record.loan_payment_ids[0].amount_total_bs, 2)
+                    if record.loan_currency_mode == 'bob'
+                    else round(record.loan_payment_ids[0].amount_total, 2)
+                )
+
                 if record.with_guarantor == 'loan_guarantor':
-                    glosa = "P/CONTAB. PREST. AMORT." + " " + record.partner_id.category_partner_id.code_loan + " " + record.partner_id.name + " COD: " + record.partner_id.code_contact + " PREST $US " + str(
-                        record.amount_loan_dollars) + " INT " + str(
+                    glosa = "P/CONTAB. PREST. AMORT." + " " + record.partner_id.category_partner_id.code_loan + " " + record.partner_id.name + " COD: " + record.partner_id.code_contact + " PREST " + currency_lbl + " " + str(
+                        glosa_amount) + " INT " + str(
                         round(record.monthly_interest, 2)) + "% " + "F.CONTIGENCIA: " + str(
                         round(record.contingency_fund, 2)) + "% PLAZO: " + str(
                         record.months_quantity) + " MESES EXCED " + str(
-                        record.surplus_days) + " DIAS " + "CUOTA FIJA $US: " + str(
-                        round(record.loan_payment_ids[0].amount_total,
-                              2)) + " GARANTES " + record.guarantor_one.category_partner_id.code_loan + " " + record.guarantor_one.name + " " + record.guarantor_two.category_partner_id.code_loan + " " + record.guarantor_two.name
+                        record.surplus_days) + " DIAS " + "CUOTA FIJA " + currency_lbl + ": " + str(
+                        glosa_fee) + " GARANTES " + record.guarantor_one.category_partner_id.code_loan + " " + record.guarantor_one.name + " " + record.guarantor_two.category_partner_id.code_loan + " " + record.guarantor_two.name
 
                 if record.with_guarantor == 'no_loan_guarantor':
-                    glosa = "P/CONTAB. PREST. AMORT." + " " + record.partner_id.category_partner_id.code_loan + " " + record.partner_id.name + " COD: " + record.partner_id.code_contact + " PREST $US " + str(
-                        record.amount_loan_dollars) + " INT " + str(
+                    glosa = "P/CONTAB. PREST. AMORT." + " " + record.partner_id.category_partner_id.code_loan + " " + record.partner_id.name + " COD: " + record.partner_id.code_contact + " PREST " + currency_lbl + " " + str(
+                        glosa_amount) + " INT " + str(
                         round(record.monthly_interest, 2)) + "% " + "F.CONTIGENCIA: " + str(
                         round(record.contingency_fund, 2)) + "% PLAZO: " + str(
                         record.months_quantity) + " MESES EXCED " + str(
-                        record.surplus_days) + " DIAS " + "CUOTA FIJA $US: " + str(
-                        round(record.loan_payment_ids[0].amount_total, 2))
+                        record.surplus_days) + " DIAS " + "CUOTA FIJA " + currency_lbl + ": " + str(
+                        glosa_fee)
                 if record.with_guarantor == 'mortgage_especial':
-                    glosa = "P/CONTAB. PREST. AMORT." + " " + record.partner_id.category_partner_id.code_loan + " " + record.partner_id.name + " COD: " + record.partner_id.code_contact + " PREST $US " + str(
-                        record.amount_loan_dollars) + " INT " + str(
+                    glosa = "P/CONTAB. PREST. AMORT." + " " + record.partner_id.category_partner_id.code_loan + " " + record.partner_id.name + " COD: " + record.partner_id.code_contact + " PREST " + currency_lbl + " " + str(
+                        glosa_amount) + " INT " + str(
                         round(record.mortgage_especial_loan, 3)) + "% " + "F.CONTIGENCIA: " + str(
                         round(record.monthly_interest_mortgage_especial, 2)) + "% PLAZO: " + str(
                         record.months_quantity) + " MESES EXCED " + str(
-                        record.surplus_days) + " DIAS " + "CUOTA FIJA $US: " + str(
-                        round(record.loan_payment_ids[0].amount_total, 2))
+                        record.surplus_days) + " DIAS " + "CUOTA FIJA " + currency_lbl + ": " + str(
+                        glosa_fee)
                 if record.with_guarantor == 'mortgage':
-                    glosa = "P/CONTAB. PREST. AMORT." + " " + record.partner_id.category_partner_id.code_loan + " " + record.partner_id.name + " COD: " + record.partner_id.code_contact + " PREST $US " + str(
-                        record.amount_loan_dollars) + " INT " + str(
+                    glosa = "P/CONTAB. PREST. AMORT." + " " + record.partner_id.category_partner_id.code_loan + " " + record.partner_id.name + " COD: " + record.partner_id.code_contact + " PREST " + currency_lbl + " " + str(
+                        glosa_amount) + " INT " + str(
                         round(record.monthly_interest_mortgage, 3)) + "% " + "F.CONTIGENCIA: " + str(
                         round(record.mortgage_loan, 2)) + "% PLAZO: " + str(
                         record.months_quantity) + " MESES EXCED " + str(
-                        record.surplus_days) + " DIAS " + "CUOTA FIJA $US: " + str(
-                        round(record.loan_payment_ids[0].amount_total, 2))
+                        record.surplus_days) + " DIAS " + "CUOTA FIJA " + currency_lbl + ": " + str(
+                        glosa_fee)
 
                 move_vals = {
                     "date": record.date_approval,
@@ -898,10 +975,11 @@ class LoanApplication(models.Model):
     @api.depends('balance_capital', 'balance_total_interest_month')
     def _compute_balance_capital_bs(self):
         for rec in self:
-            rec.balance_capital_bs = rec.balance_capital * rec.value_dolar
-            rec.balance_total_interest_month_bs = rec.balance_total_interest_month * rec.value_dolar
-            rec.balance_capital_scheduled_bs = rec.balance_capital_scheduled * rec.value_dolar
-            rec.balance_total_interest_month_scheduled_bs = rec.balance_total_interest_month_scheduled * rec.value_dolar
+            rate = rec._get_exchange_rate()
+            rec.balance_capital_bs = rec.balance_capital * rate
+            rec.balance_total_interest_month_bs = rec.balance_total_interest_month * rate
+            rec.balance_capital_scheduled_bs = rec.balance_capital_scheduled * rate
+            rec.balance_total_interest_month_scheduled_bs = rec.balance_total_interest_month_scheduled * rate
 
     def amortization(self):
         self.ensure_one()

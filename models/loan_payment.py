@@ -1,5 +1,6 @@
 from odoo import api, fields, models, tools, _
 from odoo.exceptions import ValidationError
+from odoo.tools import sql
 
 
 # from server.odoo.tools.populate import compute
@@ -58,6 +59,12 @@ class LoanPayment(models.Model):
     # Moneda USD fija
     currency_id_dollar = fields.Many2one('res.currency', string='Moneda (USD)',
                                          default=lambda self: self.env.ref('base.USD'), readonly=True)
+    loan_currency_mode = fields.Selection(
+        related='loan_application_ids.loan_currency_mode',
+        string='Moneda del préstamo',
+        store=True,
+        readonly=True,
+    )
 
     capital_initial = fields.Float(string='Capital inicial', currency_field='currency_id_dollar')
     capital_initial_bs = fields.Float(string='Capital inicial (Bs)', currency_field='currency_id')
@@ -199,26 +206,53 @@ class LoanPayment(models.Model):
     mora_applied = fields.Boolean(string='Mora aplicada', store=True, default=False)
     sancion = fields.Boolean(string='Sanción', store=True, default=False)
 
+    def _auto_init(self):
+        if sql.table_exists(self.env.cr, self._table) and not sql.column_exists(
+            self.env.cr, self._table, 'loan_currency_mode'
+        ):
+            sql.create_column(self.env.cr, self._table, 'loan_currency_mode', 'varchar')
+            if sql.table_exists(self.env.cr, 'loan_application') and sql.column_exists(
+                self.env.cr, 'loan_application', 'loan_currency_mode'
+            ):
+                self.env.cr.execute("""
+                    UPDATE loan_payment lp
+                       SET loan_currency_mode = COALESCE(la.loan_currency_mode, 'usd')
+                      FROM loan_application la
+                     WHERE lp.loan_application_ids = la.id
+                       AND lp.loan_currency_mode IS NULL
+                """)
+            self.env.cr.execute(
+                "UPDATE loan_payment SET loan_currency_mode = 'usd' WHERE loan_currency_mode IS NULL"
+            )
+        return super(LoanPayment, self)._auto_init()
+
+    def _get_exchange_rate(self, rounded=False):
+        self.ensure_one()
+        mode = self.loan_currency_mode or self.loan_application_ids.loan_currency_mode
+        if mode == 'bob':
+            return 1.0
+        rate = self.currency_id_dollar.inverse_rate if self.currency_id_dollar and self.currency_id_dollar.inverse_rate else 6.96
+        return round(rate, 2) if rounded else rate
+
     @api.depends('capital_index_initial', 'interest', 'res_social', 'percentage_amount_min_def',
                  'interest_month_surpluy')
     def _compute_bolivianos(self):
         for rec in self:
-            rec.capital_index_initial_bolivianos = rec.capital_index_initial * round(
-                rec.currency_id_dollar.inverse_rate, 2)
-            rec.interest_base_bolivianos = rec.interest_base * round(rec.currency_id_dollar.inverse_rate, 2)
-            rec.res_social_bolivianos = rec.res_social * rec.currency_id_dollar.inverse_rate
-            rec.percentage_amount_min_def_bolivianos = rec.percentage_amount_min_def * round(
-                rec.currency_id_dollar.inverse_rate, 2)
-            rec.interest_month_surpluy_bolivianos = rec.interest_month_surpluy * round(
-                rec.currency_id_dollar.inverse_rate, 2)
+            rate_round = rec._get_exchange_rate(rounded=True)
+            rate_exact = rec._get_exchange_rate(rounded=False)
+            rec.capital_index_initial_bolivianos = rec.capital_index_initial * rate_round
+            rec.interest_base_bolivianos = rec.interest_base * rate_round
+            rec.res_social_bolivianos = rec.res_social * rate_exact
+            rec.percentage_amount_min_def_bolivianos = rec.percentage_amount_min_def * rate_round
+            rec.interest_month_surpluy_bolivianos = rec.interest_month_surpluy * rate_round
             rec.amount_total_bolivianos = (rec.capital_index_initial_bolivianos + rec.interest_base_bolivianos +
                                            rec.res_social_bolivianos + rec.percentage_amount_min_def_bolivianos + rec.interest_month_surpluy_bolivianos)
-            rec.capital_initial_bs = rec.capital_initial * rec.currency_id_dollar.inverse_rate
+            rec.capital_initial_bs = rec.capital_initial * rate_exact
 
     @api.onchange('amount_total')
     def _change_amount_total_bs(self):
         for rec in self:
-            rec.amount_total_bs = rec.amount_total * rec.currency_id_dollar.inverse_rate
+            rec.amount_total_bs = rec.amount_total * rec._get_exchange_rate(rounded=False)
 
     @api.depends('date')
     def _compute_period(self):
@@ -447,11 +481,12 @@ class LoanPayment(models.Model):
                  'amount_percentage_mindef', 'amount_overage_days', 'amount_overage')
     def _onchange_values_amount(self):
         for record in self:
-            record.amount_interest_bs = record.amount_interest * record.currency_id_dollar.inverse_rate
-            record.amount_capital_index_bs = record.amount_capital_index * record.currency_id_dollar.inverse_rate
-            record.amount_res_social_bs = record.amount_res_social * record.currency_id_dollar.inverse_rate
-            record.amount_percentage_mindef_bs = record.amount_percentage_mindef * record.currency_id_dollar.inverse_rate
-            record.amount_overage_days_bs = record.amount_overage_days * record.currency_id_dollar.inverse_rate
+            rate = record._get_exchange_rate(rounded=False)
+            record.amount_interest_bs = record.amount_interest * rate
+            record.amount_capital_index_bs = record.amount_capital_index * rate
+            record.amount_res_social_bs = record.amount_res_social * rate
+            record.amount_percentage_mindef_bs = record.amount_percentage_mindef * rate
+            record.amount_overage_days_bs = record.amount_overage_days * rate
             # record.amount_sum_bs = record.amount_sum * record.currency_id_dollar.inverse_rate
 
     @api.depends('amount_capital_index', 'amount_interest', 'amount_res_social', 'amount_percentage_mindef',
@@ -541,7 +576,7 @@ class LoanPayment(models.Model):
     @api.depends('amount_mora')
     def _onchange_amount_mora(self):
         for rec in self:
-            rec.amount_mora_bs = rec.amount_mora * rec.currency_id_dollar.inverse_rate
+            rec.amount_mora_bs = rec.amount_mora * rec._get_exchange_rate(rounded=False)
 
     def _compute_base_total_now(self):
         self.ensure_one()
@@ -561,7 +596,7 @@ class LoanPayment(models.Model):
         self.write({
             'amount_total_original': base_total,
             'amount_total': new_total,
-            'amount_total_bs': new_total * self.currency_id_dollar.inverse_rate,
+            'amount_total_bs': new_total * self._get_exchange_rate(rounded=False),
             'mora_applied': True,
         })
 
@@ -573,7 +608,7 @@ class LoanPayment(models.Model):
                 'amount_mora': 0.0,
                 'days_mora': 0,
                 'amount_total': base_total,
-                'amount_total_bs': base_total * self.currency_id_dollar.inverse_rate,
+                'amount_total_bs': base_total * self._get_exchange_rate(rounded=False),
                 'amount_total_original': 0.0,
                 'mora_applied': False,
             })
@@ -620,14 +655,13 @@ class LoanPayment(models.Model):
 
     def action_change_dollar(self):
         for rec in self:
-            rec.capital_index_initial_bolivianos = round(rec.capital_index_initial * round(rec.currency_id_dollar.inverse_rate, 2), 2)
-            rec.capital_initial_bs = round(rec.capital_initial * round(rec.currency_id_dollar.inverse_rate, 2), 2)
-            rec.mount_bs = round(rec.mount * round(rec.currency_id_dollar.inverse_rate, 2), 2)
-            rec.balance_capital_bs = round(rec.balance_capital * round(rec.currency_id_dollar.inverse_rate, 2), 2)
-            rec.interest_base_mortgage_bs = round(
-                rec.interest_base_mortgage * round(rec.currency_id_dollar.inverse_rate, 2), 2)
-            rec.interest_mortgage_bs = round(
-                rec.interest_mortgage * round(rec.currency_id_dollar.inverse_rate, 2), 2)
-            rec.coa_commission_bs = round(rec.coa_commission * round(rec.currency_id_dollar.inverse_rate, 2), 2)
-            rec.res_mortgage_bolivianos = round(rec.res_mortgage * round(rec.currency_id_dollar.inverse_rate, 2), 2)
-            rec.interest_bolivianos = round(rec.interest * round(rec.currency_id_dollar.inverse_rate, 2), 2)
+            rate_round = rec._get_exchange_rate(rounded=True)
+            rec.capital_index_initial_bolivianos = round(rec.capital_index_initial * rate_round, 2)
+            rec.capital_initial_bs = round(rec.capital_initial * rate_round, 2)
+            rec.mount_bs = round(rec.mount * rate_round, 2)
+            rec.balance_capital_bs = round(rec.balance_capital * rate_round, 2)
+            rec.interest_base_mortgage_bs = round(rec.interest_base_mortgage * rate_round, 2)
+            rec.interest_mortgage_bs = round(rec.interest_mortgage * rate_round, 2)
+            rec.coa_commission_bs = round(rec.coa_commission * rate_round, 2)
+            rec.res_mortgage_bolivianos = round(rec.res_mortgage * rate_round, 2)
+            rec.interest_bolivianos = round(rec.interest * rate_round, 2)

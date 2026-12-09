@@ -19,6 +19,11 @@ class FormAmortization(models.TransientModel):
     month_amortization=fields.Integer(string='Meses a Amortizar', required=True)
     date_amortization=fields.Date(string='Fecha de Amortización', required=True)
     data_loan_id=fields.Many2one('loan.application', string='Datos del prestamo')
+    loan_currency_mode = fields.Selection(
+        related='data_loan_id.loan_currency_mode',
+        string='Moneda del préstamo',
+        readonly=True,
+    )
     fixed_fee=fields.Float(string='Cuota fija ($)', compute='_compute_index_loan_fixed_fee')
     index_loan=fields.Float(string='Indice de prestamo ($)', compute='_compute_index_loan_fixed_fee')
     index_loan_bs=fields.Float(string='Indice de prestamo (Bs)')
@@ -65,12 +70,13 @@ class FormAmortization(models.TransientModel):
         unlink_registers = self.data_loan_id.loan_payment_ids.filtered(lambda x: x.state == 'draft').unlink()
         count_amortization = len(self.data_loan_id.loan_payment_ids.filtered(lambda x: x.state == 'amortization'))
         count_total_registers = len(self.data_loan_id.loan_payment_ids.filtered(lambda x: x.state == 'amortization' or x.state == 'ministry_defense' or x.state == 'transfer'))
+        rate = self.data_loan_id._get_exchange_rate()
         create_loan_payment_amortization = self.env['loan.payment'].create({
             'loan_application_ids': self.data_loan_id.id,
             'name': 'AMORT '+str(count_amortization+1),
             'date': self.date_amortization,
             'date_payment': self.date_amortization,
-            'amount_payment': self.amount_amortization * 6.96,
+            'amount_payment': round(self.amount_amortization * rate, 2),
             'capital_initial': self.capital_rest,
             'capital_index_initial': self.amount_amortization - self.interest_days_rest,
             'interest_month_surpluy': self.interest_days_rest,
