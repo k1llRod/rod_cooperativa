@@ -253,7 +253,7 @@
                                         <field name="date_payment"/>
                                         <field name="capital_initial" attrs="{'column_invisible': [('parent.loan_currency_mode', '=', 'bob')]}"/>
                                         <field name="capital_initial_bs"/>
-                                        <field name="capital_index_initial" attrs="{'column_invisible': [('parent.loan_currency_mode', '=', 'bob')]}" sum="Total"/>
+                                        <field name="capital_index_initial"  sum="Total"/>
                                         <field name="capital_index_initial_bolivianos" sum="Total" class="col_fondo_verde"/>
 
                                         <!-- Columnas para Garante y Sin Garante -->

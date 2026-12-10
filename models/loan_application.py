@@ -671,7 +671,7 @@ class LoanApplication(models.Model):
     @api.depends('interest_month_surpluy', 'months_quantity')
     def _compute_total_interest_month_surpluy(self):
         for rec in self:
-            rec.total_interest_month_surpluy = rec.interest_month_surpluy * rec.months_quantity
+            rec.total_interest_month_surpluy = round(rec.interest_month_surpluy,2) * rec.months_quantity
 
     @api.onchange('guarantor_one', 'guarantor_two')
     def _onchange_guarantors(self):

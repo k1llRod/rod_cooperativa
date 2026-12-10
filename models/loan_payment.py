@@ -280,21 +280,37 @@ class LoanPayment(models.Model):
         monthly_interest_mortgage_especial = float(
             self.env['ir.config_parameter'].sudo().get_param('rod_cooperativa.monthly_interest_mortgage_especial'))
         interest_mortgage_especial = round((monthly_interest_mortgage_especial + mortgage_loan_especial) / 100, 5)
+        special_states = (
+            'amortization',
+            'debt_settlement_mindef',
+            'debt_settlement_deposit',
+            'debt_settlement_contributions',
+        )
 
         for rec in self:
-            if (rec.loan_application_ids.with_guarantor == 'loan_guarantor' or
-                rec.loan_application_ids.with_guarantor == 'no_loan_guarantor') and not (
-                    rec.state == 'amortization' or rec.state == 'debt_settlement_mindef' or rec.state == 'debt_settlement_deposit' or rec.state == 'debt_settlement_contributions'):
+            rec.interest = 0.0
+            rec.interest_base = 0.0
+            rec.interest_mortgage = 0.0
+            rec.interest_base_mortgage = 0.0
+            rec.res_social = 0.0
+            rec.res_mortgage = 0.0
+            guarantor_type = rec.loan_application_ids.with_guarantor
+            if guarantor_type in ('loan_guarantor', 'no_loan_guarantor') and rec.state not in special_states:
                 rec.interest = rec.capital_initial * interest
-                rec.interest_base = rec.capital_initial * round((percentage_interest / 100), 3)
+                rec.interest_base = rec.capital_initial * (percentage_interest / 100.0)
+                rec.res_social = round(rec.capital_initial * (contingency_found / 100.0), 2)
                 rec.capital_index_initial = round(rec.mount - rec.interest, 2)
-            if rec.loan_application_ids.with_guarantor == 'mortgage':
+
+            elif guarantor_type == 'mortgage':
                 rec.interest_mortgage = rec.capital_initial * interest_mortgage
-                rec.interest_base_mortgage = rec.capital_initial * (percentage_interest_mortgage / 100)
+                rec.interest_base_mortgage = rec.capital_initial * (percentage_interest_mortgage / 100.0)
+                rec.res_mortgage = round(rec.capital_initial * (mortgage_loan / 100.0), 2)
                 rec.capital_index_initial = round(rec.mount - rec.interest_mortgage, 2)
-            if rec.loan_application_ids.with_guarantor == 'mortgage_especial':
+
+            elif guarantor_type == 'mortgage_especial':
                 rec.interest_mortgage = rec.capital_initial * interest_mortgage_especial
-                rec.interest_base_mortgage = rec.capital_initial * (mortgage_loan_especial / 100)
+                rec.interest_base_mortgage = rec.capital_initial * (mortgage_loan_especial / 100.0)
+                rec.res_mortgage = round(rec.capital_initial * (monthly_interest_mortgage_especial / 100.0), 2)
                 rec.capital_index_initial = round(rec.mount - rec.interest_mortgage, 2)
 
             rec.balance_capital = rec.capital_initial - rec.capital_index_initial
@@ -307,8 +323,7 @@ class LoanPayment(models.Model):
                 if rec.loan_application_ids.with_guarantor == 'mortgage_especial':
                     rec.capital_index_initial = round(rec.mount - rec.interest_mortgage + rec.balance_capital, 2)
                 rec.balance_capital = rec.capital_initial - rec.capital_index_initial
-            if (rec.loan_application_ids.with_guarantor == 'loan_guarantor' or rec.loan_application_ids.with_guarantor == 'no_loan_guarantor') and not (
-                    rec.state == 'amortization' or rec.state == 'debt_settlement_mindef' or rec.state == 'debt_settlement_deposit' or rec.state == 'debt_settlement_contributions'):
+            if (rec.loan_application_ids.with_guarantor == 'loan_guarantor' or rec.loan_application_ids.with_guarantor == 'no_loan_guarantor') and not rec.state == 'amortization':
                 rec.res_social = rec.capital_initial * round((contingency_found / 100), 4)
             if rec.loan_application_ids.with_guarantor == 'mortgage':
                 rec.res_mortgage = rec.capital_initial * round((mortgage_loan / 100), 4)
