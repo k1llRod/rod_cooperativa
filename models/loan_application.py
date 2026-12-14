@@ -87,7 +87,7 @@ class LoanApplication(models.Model):
     fixed_fee = fields.Float(string='Cuota fija ($)', compute='_compute_index_loan_fixed_fee', currency_field='currency_id_dollar')
     fixed_fee_bs = fields.Float(string='Cuota fija (Bs)', compute='_compute_index_loan_fixed_fee_bs', currency_field='currency_id')
     total_fixed_fee = fields.Monetary(string='Total cuota fija', compute='_compute_index_loan_fixed_fee', store=True, currency_field='currency_id_dollar')
-    date_application = fields.Date(string='Fecha de solicitud', default=fields.Date.today())
+    date_application = fields.Date(string='Fecha de solicitud', default=fields.Date.context_today)
     date_approval = fields.Date(string='Fecha de aprobacion')
     with_guarantor = fields.Selection(string='Tipo de prestamo regular',
                                       selection=[('loan_guarantor', 'Prestamo regular con garantes'),
@@ -217,29 +217,26 @@ class LoanApplication(models.Model):
                 rec.pending_payment = 0
                 rec.alert_pending_payment = False
 
-    @api.onchange('date_approval')
+    @api.onchange('date_approval', 'amount_loan', 'amount_loan_dollars', 'months_quantity', 'with_guarantor')
     def _compute_surplus_days(self):
         for record in self:
-            if record.date_approval:
-                if record.with_guarantor == 'loan_guarantor' or record.with_guarantor == 'no_loan_guarantor':
-                    last_day = calendar.monthrange(record.date_approval.year, record.date_approval.month)[1]
-                    point_day = last_day - record.date_approval.day
-                    record.surplus_days = point_day
-                    calculte_interest = record.amount_loan_dollars * (
-                            (record.monthly_interest + record.contingency_fund) / 100)
-                    record.interest_month_surpluy = (calculte_interest / last_day) * (
-                            point_day / record.months_quantity)
+            if record.date_approval and record.months_quantity and record.months_quantity > 0:
+                last_day = calendar.monthrange(record.date_approval.year, record.date_approval.month)[1]
+                point_day = last_day - record.date_approval.day
+                record.surplus_days = point_day
+                if record.with_guarantor in ('loan_guarantor', 'no_loan_guarantor'):
+                    rate = (record.monthly_interest + record.contingency_fund) / 100.0
+                elif record.with_guarantor == 'mortgage_especial':
+                    rate = (record.monthly_interest_mortgage_especial + record.mortgage_especial_loan) / 100.0
                 else:
-                    last_day = calendar.monthrange(record.date_approval.year, record.date_approval.month)[1]
-                    point_day = last_day - record.date_approval.day
-                    record.surplus_days = point_day
-                    calculte_interest = record.amount_loan_dollars * (
-                            (record.monthly_interest_mortgage + record.mortgage_loan) / 100)
-                    record.interest_month_surpluy = (calculte_interest / last_day) * (
-                            point_day / record.months_quantity)
+                    rate = (record.monthly_interest_mortgage + record.mortgage_loan) / 100.0
+                amount_base = record.amount_loan if record.loan_currency_mode == 'bob' else record.amount_loan_dollars
+                calculte_interest = amount_base * rate
+                record.interest_month_surpluy = (calculte_interest / last_day) * (
+                        point_day / record.months_quantity)
             else:
                 record.surplus_days = 0
-                record.interest_month_surpluy = 0
+                record.interest_month_surpluy = 0.0
 
     def _compute_min_def(self):
         self.amount_min_def = self.fixed_fee * round(
@@ -269,35 +266,43 @@ class LoanApplication(models.Model):
     def _default_contingency_fund(self):
         return float(self.env['ir.config_parameter'].sudo().get_param('rod_cooperativa.contingency_fund'))
 
-    @api.onchange('months_quantity', 'with_guarantor')
+    @api.onchange('months_quantity', 'with_guarantor', 'amount_loan', 'amount_loan_dollars')
     def _compute_index_loan_fixed_fee(self):
-        try:
-            # CASO 1: Préstamos Regulares (Con o sin garantes)
-            if self.with_guarantor in ('loan_guarantor', 'no_loan_guarantor'):
-                interest = (self.monthly_interest + self.contingency_fund) / 100
-                index_quantity = (1 - (1 + interest) ** (-self.months_quantity))
-                self.index_loan = interest / index_quantity if index_quantity != 0 else 0
+        for rec in self:
+            try:
+                if not rec.months_quantity or rec.months_quantity <= 0:
+                    rec.index_loan = 0.0
+                    rec.fixed_fee = 0.0
+                    rec.total_fixed_fee = 0.0
+                    continue
 
-            # CASO 2: Préstamo Hipotecario Especial (Nueva Opción)
-            elif self.with_guarantor == 'mortgage_especial':
-                interest = (self.monthly_interest_mortgage_especial + self.mortgage_especial_loan) / 100
-                index_quantity = (1 - (1 + interest) ** (-self.months_quantity))
-                self.index_loan = interest / index_quantity if index_quantity != 0 else 0
+                # CASO 1: Préstamos Regulares (Con o sin garantes)
+                if rec.with_guarantor in ('loan_guarantor', 'no_loan_guarantor'):
+                    interest = (rec.monthly_interest + rec.contingency_fund) / 100.0
+                # CASO 2: Préstamo Hipotecario Especial (Nueva Opción)
+                elif rec.with_guarantor == 'mortgage_especial':
+                    interest = (rec.monthly_interest_mortgage_especial + rec.mortgage_especial_loan) / 100.0
+                # CASO 3: Préstamo Hipotecario Regular ('mortgage')
+                else:
+                    interest = (rec.monthly_interest_mortgage + rec.mortgage_loan) / 100.0
 
-            # CASO 3: Préstamo Hipotecario Regular o Especial de otra índole ('mortgage')
-            else:
-                interest = (self.monthly_interest_mortgage + self.mortgage_loan) / 100
-                index_quantity = (1 - (1 + interest) ** (-self.months_quantity))
-                self.index_loan = interest / index_quantity if index_quantity != 0 else 0
+                index_quantity = (1 - (1 + interest) ** (-rec.months_quantity))
+                rec.index_loan = interest / index_quantity if index_quantity != 0 else 0.0
 
-            # Cálculos globales comunes para todas las opciones
-            self.fixed_fee = self.amount_loan_dollars * self.index_loan
-            self.pay_slip_balance = self.fixed_fee_bs * (100 / 40)
-            self.total_fixed_fee = round(self.fixed_fee, 2) + round(self.interest_month_surpluy, 2) + round(
-                (self.amount_min_def * self.fixed_fee), 2)
-
-        except Exception:
-            self.index_loan = 0
+                # Cálculos globales comunes para todas las opciones
+                amount_base = rec.amount_loan if rec.loan_currency_mode == 'bob' else rec.amount_loan_dollars
+                rec.fixed_fee = amount_base * rec.index_loan
+                fixed_fee_bs = rec.fixed_fee * rec._get_exchange_rate()
+                rec.pay_slip_balance = fixed_fee_bs * (100.0 / 40.0)
+                rec.total_fixed_fee = (
+                    round(rec.fixed_fee, 2)
+                    + round(rec.interest_month_surpluy, 2)
+                    + round((rec.amount_min_def * rec.fixed_fee), 2)
+                )
+            except Exception:
+                rec.index_loan = 0.0
+                rec.fixed_fee = 0.0
+                rec.total_fixed_fee = 0.0
 
     def button_value_dolar(self):
         for rec in self:
@@ -627,6 +632,9 @@ class LoanApplication(models.Model):
                 # Solo hay borradores (o sea, no hay líneas confirmadas / programadas)
                 if payment_states <= {'draft'}:
                     rec.balance_capital = rec.loan_payment_ids[0].capital_initial
+                    rec.balance_capital_scheduled = 0.0
+                    rec.balance_total_interest_month = rec.total_interest_month_surpluy
+                    rec.balance_total_interest_month_scheduled = 0.0
                     continue
             payments = rec.loan_payment_ids.filtered(
                 lambda x: x.state in paid_states
@@ -790,143 +798,174 @@ class LoanApplication(models.Model):
             rec.state = 'approval'
 
     def approve_egreso(self):
+        account_move_id = False
+
+        for record in self:
             val = []
-            account_move_id = False
+            # =================================================================
+            # ALERTA DE ESTADO: Validar que la solicitud esté "En Proceso"
+            # =================================================================
+            if record.state != 'progress':
+                raise ValidationError(_(
+                    "No se puede generar el asiento de egreso. El préstamo "
+                    "debe encontrarse estrictamente en estado 'En Proceso' "
+                    "(actualmente está en '%s')."
+                ) % dict(self._fields['state'].selection).get(record.state, record.state))
 
-            for record in self:
-                # =================================================================
-                # ALERTA DE ESTADO: Validar que la solicitud esté "En Proceso"
-                # =================================================================
-                if record.state != 'progress':
-                    raise ValidationError(_(
-                        "No se puede generar el asiento de egreso. El préstamo "
-                        "debe encontrarse estrictamente en estado 'En Proceso' "
-                        "(actualmente está en '%s')."
-                    ) % dict(self._fields['state'].selection).get(record.state, record.state))
+            # =================================================================
+            # CANDADO DE DUPLICADOS: Si el asiento ya existe, evita recrearlo
+            # =================================================================
+            if record.accounting_entry_id:
+                account_move_id = record.accounting_entry_id
+                continue  # Salta la creación para este registro y evita duplicados
 
-                # =================================================================
-                # CANDADO DE DUPLICADOS: Si el asiento ya existe, evita recrearlo
-                # =================================================================
-                if record.accounting_entry_id:
-                    account_move_id = record.accounting_entry_id
-                    continue  # Salta la creación para este registro y evita duplicados
+            if not record.journal_id:
+                raise ValidationError(_("Debe seleccionar un Diario de Egreso antes de generar el asiento."))
+            if not record.account_loan_id:
+                raise ValidationError(_("Debe seleccionar una Cuenta de Préstamo antes de generar el asiento."))
 
+            amount_loan_bs = round(record.amount_loan, 2)
+            amount_devolution_bs = round(record.amount_devolution_bs, 2)
+            interest_day_rest_bs = round(record.interest_day_rest_bs, 2)
+
+            data = (0, 0, {'account_id': record.account_loan_id.id,
+                           'debit': amount_loan_bs, 'credit': 0,
+                           'partner_id': record.partner_id.id,
+                           'amount_currency': 0
+                           })
+            val.append(data)
+
+            if record.loan_historical_coaa > 0:
+                loan_hist_coaa_bs = round(record.loan_historical_coaa, 2)
+                amount = round(amount_loan_bs - loan_hist_coaa_bs, 2)
                 data = (0, 0, {'account_id': record.account_loan_id.id,
-                               'debit': record.amount_loan, 'credit': 0,
-                               'partner_id': record.partner_id.id,
+                               'debit': 0, 'credit': loan_hist_coaa_bs, 'partner_id': record.partner_id.id,
+                               'name': 'COAA',
                                'amount_currency': 0
                                })
                 val.append(data)
+                data = (0, 0, {'account_id': record.account_loan_id.id,
+                               'debit': 0, 'credit': amount, 'partner_id': record.partner_id.id,
+                               'name': 'BENEFICIARIO',
+                               'amount_currency': 0
+                               })
+                val.append(data)
+            else:
+                if not record.account_egreso_id:
+                    raise ValidationError(_("Debe seleccionar una Cuenta de Egreso antes de generar el asiento."))
+                if record.refinance_loan_id:
+                    amount_amortizacion = round(amount_loan_bs - amount_devolution_bs - interest_day_rest_bs, 2)
+                    amount_loan = round(amount_loan_bs - (amount_amortizacion + interest_day_rest_bs), 2)
 
-                if record.loan_historical_coaa > 0:
-                    amount = record.amount_loan - record.loan_historical_coaa
-                    data = (0, 0, {'account_id': record.account_loan_id.id,
-                                   'debit': 0, 'credit': record.loan_historical_coaa, 'partner_id': record.partner_id.id,
-                                   'name': 'COAA',
-                                   'amount_currency': 0
-                                   })
-                    val.append(data)
-                    data = (0, 0, {'account_id': record.account_loan_id.id,
-                                   'debit': 0, 'credit': amount, 'partner_id': record.partner_id.id,
-                                   'name': 'BENEFICIARIO',
-                                   'amount_currency': 0
-                                   })
-                    val.append(data)
-                else:
-                    if record.refinance_loan_id:
-                        amount_amortizacion = record.amount_loan - record.amount_devolution_bs - record.interest_day_rest_bs
-                        amount_loan = record.amount_loan - (amount_amortizacion + record.interest_day_rest_bs)
-
+                    if amount_loan > 0:
                         data = (0, 0, {'account_id': record.account_egreso_id.id,
                                        'debit': 0, 'credit': amount_loan,
                                        'amount_currency': 0
                                        })
                         val.append(data)
+                    if amount_amortizacion > 0:
+                        if not record.account_monto_refinanciamiento:
+                            raise ValidationError(_("Debe seleccionar la Cuenta de Saldo Anterior (refinanciamiento)."))
                         data = (0, 0, {'account_id': record.account_monto_refinanciamiento.id,
                                        'debit': 0, 'credit': amount_amortizacion,
                                        'amount_currency': 0
                                        })
                         val.append(data)
+                    if interest_day_rest_bs > 0:
+                        if not record.account_monto_meses_interes:
+                            raise ValidationError(_("Debe seleccionar la Cuenta de Saldo Días Excedentes."))
                         data = (0, 0, {'account_id': record.account_monto_meses_interes.id,
-                                       'debit': 0, 'credit': record.interest_day_rest_bs,
+                                       'debit': 0, 'credit': interest_day_rest_bs,
                                        'amount_currency': 0
                                        })
                         val.append(data)
-                    else:
-                        data = (0, 0, {'account_id': record.account_egreso_id.id,
-                                       'debit': 0, 'credit': record.amount_loan,
-                                       'amount_currency': 0
-                                       })
-                        val.append(data)
+                else:
+                    data = (0, 0, {'account_id': record.account_egreso_id.id,
+                                   'debit': 0, 'credit': amount_loan_bs,
+                                   'amount_currency': 0
+                                   })
+                    val.append(data)
 
-                currency_lbl = "BS." if record.loan_currency_mode == 'bob' else "$US"
-                glosa_amount = record.amount_loan if record.loan_currency_mode == 'bob' else record.amount_loan_dollars
-                glosa_fee = (
-                    round(record.loan_payment_ids[0].amount_total_bs, 2)
-                    if record.loan_currency_mode == 'bob'
-                    else round(record.loan_payment_ids[0].amount_total, 2)
+            # Glosa siempre con valores en Bolivianos (BS.)
+            glosa_amount = amount_loan_bs
+            glosa_fee = (
+                round(record.loan_payment_ids[0].amount_total_bs, 2)
+                if record.loan_payment_ids
+                else round(record.fixed_fee_bs, 2)
+            )
+            partner_code_loan = record.partner_id.category_partner_id.code_loan or ''
+            partner_name = record.partner_id.name or ''
+            partner_code = record.partner_id.code_contact or ''
+            glosa = ""
+
+            if record.with_guarantor == 'loan_guarantor':
+                g1_code = record.guarantor_one.category_partner_id.code_loan or ''
+                g1_name = record.guarantor_one.name or ''
+                g2_code = record.guarantor_two.category_partner_id.code_loan or ''
+                g2_name = record.guarantor_two.name or ''
+                glosa = (
+                    "P/CONTAB. PREST. AMORT. " + partner_code_loan + " " + partner_name
+                    + " COD: " + partner_code + " PREST BS. " + str(glosa_amount)
+                    + " INT " + str(round(record.monthly_interest, 2)) + "% "
+                    + "F.CONTIGENCIA: " + str(round(record.contingency_fund, 2)) + "% PLAZO: "
+                    + str(record.months_quantity) + " MESES EXCED " + str(record.surplus_days)
+                    + " DIAS CUOTA FIJA BS.: " + str(glosa_fee)
+                    + " GARANTES " + g1_code + " " + g1_name + " " + g2_code + " " + g2_name
+                )
+            elif record.with_guarantor == 'no_loan_guarantor':
+                glosa = (
+                    "P/CONTAB. PREST. AMORT. " + partner_code_loan + " " + partner_name
+                    + " COD: " + partner_code + " PREST BS. " + str(glosa_amount)
+                    + " INT " + str(round(record.monthly_interest, 2)) + "% "
+                    + "F.CONTIGENCIA: " + str(round(record.contingency_fund, 2)) + "% PLAZO: "
+                    + str(record.months_quantity) + " MESES EXCED " + str(record.surplus_days)
+                    + " DIAS CUOTA FIJA BS.: " + str(glosa_fee)
+                )
+            elif record.with_guarantor == 'mortgage_especial':
+                glosa = (
+                    "P/CONTAB. PREST. AMORT. " + partner_code_loan + " " + partner_name
+                    + " COD: " + partner_code + " PREST BS. " + str(glosa_amount)
+                    + " INT " + str(round(record.mortgage_especial_loan, 3)) + "% "
+                    + "F.CONTIGENCIA: " + str(round(record.monthly_interest_mortgage_especial, 2)) + "% PLAZO: "
+                    + str(record.months_quantity) + " MESES EXCED " + str(record.surplus_days)
+                    + " DIAS CUOTA FIJA BS.: " + str(glosa_fee)
+                )
+            elif record.with_guarantor == 'mortgage':
+                glosa = (
+                    "P/CONTAB. PREST. AMORT. " + partner_code_loan + " " + partner_name
+                    + " COD: " + partner_code + " PREST BS. " + str(glosa_amount)
+                    + " INT " + str(round(record.monthly_interest_mortgage, 3)) + "% "
+                    + "F.CONTIGENCIA: " + str(round(record.mortgage_loan, 2)) + "% PLAZO: "
+                    + str(record.months_quantity) + " MESES EXCED " + str(record.surplus_days)
+                    + " DIAS CUOTA FIJA BS.: " + str(glosa_fee)
                 )
 
-                if record.with_guarantor == 'loan_guarantor':
-                    glosa = "P/CONTAB. PREST. AMORT." + " " + record.partner_id.category_partner_id.code_loan + " " + record.partner_id.name + " COD: " + record.partner_id.code_contact + " PREST " + currency_lbl + " " + str(
-                        glosa_amount) + " INT " + str(
-                        round(record.monthly_interest, 2)) + "% " + "F.CONTIGENCIA: " + str(
-                        round(record.contingency_fund, 2)) + "% PLAZO: " + str(
-                        record.months_quantity) + " MESES EXCED " + str(
-                        record.surplus_days) + " DIAS " + "CUOTA FIJA " + currency_lbl + ": " + str(
-                        glosa_fee) + " GARANTES " + record.guarantor_one.category_partner_id.code_loan + " " + record.guarantor_one.name + " " + record.guarantor_two.category_partner_id.code_loan + " " + record.guarantor_two.name
+            move_vals = {
+                "date": record.date_approval,
+                "journal_id": record.journal_id.id,
+                "ref": "PRESTAMOS ASIGNADO AL ASOCIADO " + partner_name + " EN LA FECHA " + str(
+                    record.date_approval),
+                "glosa": glosa,
+                "state": "draft",
+                "line_ids": val,
+            }
 
-                if record.with_guarantor == 'no_loan_guarantor':
-                    glosa = "P/CONTAB. PREST. AMORT." + " " + record.partner_id.category_partner_id.code_loan + " " + record.partner_id.name + " COD: " + record.partner_id.code_contact + " PREST " + currency_lbl + " " + str(
-                        glosa_amount) + " INT " + str(
-                        round(record.monthly_interest, 2)) + "% " + "F.CONTIGENCIA: " + str(
-                        round(record.contingency_fund, 2)) + "% PLAZO: " + str(
-                        record.months_quantity) + " MESES EXCED " + str(
-                        record.surplus_days) + " DIAS " + "CUOTA FIJA " + currency_lbl + ": " + str(
-                        glosa_fee)
-                if record.with_guarantor == 'mortgage_especial':
-                    glosa = "P/CONTAB. PREST. AMORT." + " " + record.partner_id.category_partner_id.code_loan + " " + record.partner_id.name + " COD: " + record.partner_id.code_contact + " PREST " + currency_lbl + " " + str(
-                        glosa_amount) + " INT " + str(
-                        round(record.mortgage_especial_loan, 3)) + "% " + "F.CONTIGENCIA: " + str(
-                        round(record.monthly_interest_mortgage_especial, 2)) + "% PLAZO: " + str(
-                        record.months_quantity) + " MESES EXCED " + str(
-                        record.surplus_days) + " DIAS " + "CUOTA FIJA " + currency_lbl + ": " + str(
-                        glosa_fee)
-                if record.with_guarantor == 'mortgage':
-                    glosa = "P/CONTAB. PREST. AMORT." + " " + record.partner_id.category_partner_id.code_loan + " " + record.partner_id.name + " COD: " + record.partner_id.code_contact + " PREST " + currency_lbl + " " + str(
-                        glosa_amount) + " INT " + str(
-                        round(record.monthly_interest_mortgage, 3)) + "% " + "F.CONTIGENCIA: " + str(
-                        round(record.mortgage_loan, 2)) + "% PLAZO: " + str(
-                        record.months_quantity) + " MESES EXCED " + str(
-                        record.surplus_days) + " DIAS " + "CUOTA FIJA " + currency_lbl + ": " + str(
-                        glosa_fee)
+            account_move_id = record.env['account.move'].create(move_vals)
+            record.accounting_entry_id = account_move_id.id
+            account_move_id.loan_application_id = record.id
 
-                move_vals = {
-                    "date": record.date_approval,
-                    "journal_id": record.journal_id.id,
-                    "ref": "PRESTAMOS ASIGNADO AL ASOCIADO" + " " + record.partner_id.name + " EN LA FECHA " + str(
-                        record.date_approval),
-                    "glosa": glosa,
-                    "state": "draft",
-                    "line_ids": val,
-                }
-
-                account_move_id = record.env['account.move'].create(move_vals)
-                record.accounting_entry_id = account_move_id.id
-                account_move_id.loan_application_id = record.id
-
-            if account_move_id:
-                return {
-                    'name': 'Asiento de Egreso de Préstamo',
-                    'type': 'ir.actions.act_window',
-                    'res_model': 'account.move',
-                    'view_mode': 'form',
-                    'res_id': account_move_id.id,
-                    'views': [(False, 'form')],
-                    'target': 'current',
-                }
-            else:
-                raise UserError("No se pudo procesar el asiento debido a que no hay datos válidos de préstamo.")
+        if account_move_id:
+            return {
+                'name': 'Asiento de Egreso de Préstamo',
+                'type': 'ir.actions.act_window',
+                'res_model': 'account.move',
+                'view_mode': 'form',
+                'res_id': account_move_id.id,
+                'views': [(False, 'form')],
+                'target': 'current',
+            }
+        else:
+            raise UserError("No se pudo procesar el asiento debido a que no hay datos válidos de préstamo.")
 
     def update_loan(self):
         for record in self:

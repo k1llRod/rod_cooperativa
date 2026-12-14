@@ -77,70 +77,74 @@ class FinalizedLoan(models.Model):
 
     def action_confirm(self):
         for record in self:
-            delete_records = record.loan_application_id.loan_payment_ids.filtered(
-                lambda x: x.state == 'draft').unlink()
-            if delete_records:
-                # record.loan_application_id.state = 'done'
-                record.state = 'confirmed'
-                values = record.loan_application_id.loan_payment_ids[-1].filtered(
-                    lambda x: x.state == 'ministry_defense' or x.state == 'transfer')
-                payment = record.loan_application_id.loan_payment_ids.create(
-                    {
-                        'loan_application_ids': record.loan_application_id.id,
-                        'name': 'LIQUID 1',
-                        'date': record.date_finalize,
-                        'date_payment': record.date_finalize,
-                        'amount_payment': record.total_payment_bolivianos,
-                        'capital_initial': record.balance_capital_dollar,
-                        'capital_index_initial': record.balance_capital_dollar,
-                        'interest_month_surpluy': record.balance_total_interest_month,
-                        'amount_total': record.total_payment,
-                        'state': record.state_payment,
-                    }
-                )
-                if payment:
-                    move_line = []
-                    data = (0, 0, {
-                        'account_id': record.account_loan_id.id,
-                        'debit': record.amount_account_loan, 'credit': 0,
-                        'partner_id': self.env['res.partner'].search([('name', '=',
-                                                                       record.journal_id.bank_id.display_name.upper())]).id if record.journal_id.bank_id else "",
-                        'amount_currency': 0
-                    })
-                    if not record.amount_account_loan == 0:
-                        move_line.append(data)
+            draft_payments = record.loan_application_id.loan_payment_ids.filtered(
+                lambda x: x.state == 'draft'
+            )
+            if draft_payments:
+                draft_payments.unlink()
 
-                    data = (0, 0, {
-                        'account_id': record.account_regular_loan_amortization.id,
-                        'debit': 0, 'credit': record.amount_regular_loan_amortization,
-                        'partner_id': record.loan_application_id.partner_id.id,
-                        'amount_currency': 0
-                    })
-                    if not record.amount_regular_loan_amortization == 0:
-                        move_line.append(data)
+            record.state = 'confirmed'
+            payment = record.loan_application_id.loan_payment_ids.create(
+                {
+                    'loan_application_ids': record.loan_application_id.id,
+                    'name': 'LIQUID 1',
+                    'date': record.date_finalize,
+                    'date_payment': record.date_finalize,
+                    'amount_payment': record.total_payment_bolivianos,
+                    'capital_initial': record.balance_capital_dollar,
+                    'capital_index_initial': record.balance_capital_dollar,
+                    'interest_month_surpluy': record.balance_total_interest_month,
+                    'amount_total': record.total_payment,
+                    'state': record.state_payment,
+                }
+            )
+            if payment and record.journal_id and not record.accounting_finalized_loan_id:
+                move_line = []
+                bank_partner_id = False
+                if record.journal_id.bank_id:
+                    bank_partner = self.env['res.partner'].search(
+                        [('name', '=', record.journal_id.bank_id.display_name.upper())],
+                        limit=1,
+                    )
+                    bank_partner_id = bank_partner.id if bank_partner else False
 
-                    data = (0, 0, {
-                        'account_id': record.account_other_income.id,
-                        'debit': 0, 'credit': record.amount_other_income,
-                        'partner_id': record.loan_application_id.partner_id.id,
-                        'amount_currency': 0
-                    })
-                    if not record.amount_other_income == 0:
-                        move_line.append(data)
-                    move_vals = {
-                        'journal_id': record.journal_id.id,
-                        'date': record.date_finalize,
-                        'ref': "LIQUIDACION DE PRESTAMO DEL SOCIO " + record.loan_application_id.partner_id.name,
-                        'state': 'draft',
-                        'line_ids': move_line
-                    }
-                    if record.journal_id:
-                        move = self.env['account.move'].create(move_vals)
-                        record.accounting_finalized_loan_id = move.id
-                        move.finalized_loan_id = record.id
+                data = (0, 0, {
+                    'account_id': record.account_loan_id.id,
+                    'debit': record.amount_account_loan, 'credit': 0,
+                    'partner_id': bank_partner_id,
+                    'amount_currency': 0
+                })
+                if not record.amount_account_loan == 0:
+                    move_line.append(data)
 
-            else:
-                raise ValidationError('Error al eliminar los registros de pagos')
+                data = (0, 0, {
+                    'account_id': record.account_regular_loan_amortization.id,
+                    'debit': 0, 'credit': record.amount_regular_loan_amortization,
+                    'partner_id': record.loan_application_id.partner_id.id,
+                    'amount_currency': 0
+                })
+                if not record.amount_regular_loan_amortization == 0:
+                    move_line.append(data)
+
+                data = (0, 0, {
+                    'account_id': record.account_other_income.id,
+                    'debit': 0, 'credit': record.amount_other_income,
+                    'partner_id': record.loan_application_id.partner_id.id,
+                    'amount_currency': 0
+                })
+                if not record.amount_other_income == 0:
+                    move_line.append(data)
+
+                move_vals = {
+                    'journal_id': record.journal_id.id,
+                    'date': record.date_finalize,
+                    'ref': "LIQUIDACION DE PRESTAMO DEL SOCIO " + (record.loan_application_id.partner_id.name or ''),
+                    'state': 'draft',
+                    'line_ids': move_line
+                }
+                move = self.env['account.move'].create(move_vals)
+                record.accounting_finalized_loan_id = move.id
+                move.finalized_loan_id = record.id
 
     @api.model
     def create(self, vals):

@@ -66,6 +66,7 @@ class FormFinalizedLoan(models.TransientModel):
             'balance_capital_bolivianos': self.balance_capital_bolivianos,
             'balance_total_interest_month': self.balance_total_interest_month,
             'balance_total_interest_month_bolivianos': self.balance_total_interest_month_bolivianos,
+            'state_payment': self.state_payment,
             'state': 'draft'
         })
 

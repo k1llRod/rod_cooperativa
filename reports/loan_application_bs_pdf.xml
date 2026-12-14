@@ -151,11 +151,17 @@
                                             <t t-if="o.with_guarantor == 'mortgage'">
                                                 <th style=" width:70px;" class="align-middle">0.207%</th>
                                             </t>
+                                            <t t-if="o.with_guarantor == 'mortgage_especial'">
+                                                <th style=" width:70px;" class="align-middle">INT. ESP.</th>
+                                            </t>
                                             <t t-if="o.with_guarantor == 'loan_guarantor' or o.with_guarantor == 'no_loan_guarantor'">
                                                 <th style=" width:50px;" class="align-middle">F.C.0.04%</th>
                                             </t>
                                             <t t-if="o.with_guarantor == 'mortgage'">
                                                 <th style=" width:50px;" class="align-middle">P.H.0.04%</th>
+                                            </t>
+                                            <t t-if="o.with_guarantor == 'mortgage_especial'">
+                                                <th style=" width:50px;" class="align-middle">F.C. ESP.</th>
                                             </t>
                                             <th style=" width:90px;" class="align-middle">SALDO CAPITAL</th>
                                             <th style=" width:40px;" class="align-middle">D/E</th>
@@ -197,9 +203,9 @@
                                                         <t t-esc="'{:,.2f}'.format(p.interest_base_bolivianos or 0.0).replace(',', 'X').replace('.', ',').replace('X', '.')"/>
                                                     </td>
                                                 </t>
-                                                <t t-if="p.with_guarantor == 'mortgage'">
+                                                <t t-if="p.with_guarantor in ['mortgage', 'mortgage_especial']">
                                                     <td class="align-middle text-center">
-                                                        <t t-esc="'{:,.2f}'.format(p.interest_base_mortgage or 0.0).replace(',', 'X').replace('.', ',').replace('X', '.')"/>
+                                                        <t t-esc="'{:,.2f}'.format(p.interest_base_mortgage_bs or 0.0).replace(',', 'X').replace('.', ',').replace('X', '.')"/>
                                                     </td>
                                                 </t>
                                                 <t t-if="p.with_guarantor in ['loan_guarantor', 'no_loan_guarantor']">
@@ -207,9 +213,9 @@
                                                         <t t-esc="'{:,.2f}'.format(p.res_social_bolivianos or 0.0).replace(',', 'X').replace('.', ',').replace('X', '.')"/>
                                                     </td>
                                                 </t>
-                                                <t t-if="p.with_guarantor == 'mortgage'">
+                                                <t t-if="p.with_guarantor in ['mortgage', 'mortgage_especial']">
                                                     <td class="align-middle text-center">
-                                                        <t t-esc="'{:,.2f}'.format(p.res_mortgage or 0.0).replace(',', 'X').replace('.', ',').replace('X', '.')"/>
+                                                        <t t-esc="'{:,.2f}'.format(p.res_mortgage_bolivianos or 0.0).replace(',', 'X').replace('.', ',').replace('X', '.')"/>
                                                     </td>
                                                 </t>
                                                 <td class="align-middle text-center">

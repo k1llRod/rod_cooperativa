@@ -386,94 +386,87 @@ class LoanPayment(models.Model):
 
     def create_account_move(self):
         for rec in self:
-            amount = 0
-            move_line_vals = []
+            if rec.account_move_id:
+                continue
+            amount = 0.0
             move_line = []
             journal_id = rec.loan_application_ids.journal_income_id.id if rec.loan_application_ids.journal_income_id else rec.journal_id.id
-            if rec.state == 'transfer' or rec.state == 'amortization':
-                data = (
-                    0, 0, {
-                    'account_id': rec.account_income_id.id if rec.account_income_id else rec.loan_application_ids.account_capital_index_id.id,
-                    'debit': rec.amount_payment,
-                    'credit': 0,
-                    'partner_id': rec.loan_application_ids.partner_id.id,
-                    'amount_currency': 0
-                    })
-                if not (rec.amount_payment == 0):
-                    move_line.append(data)
-                    # amount = rec.amount_payment + amount
-                data = (0, 0, {
-                    'account_id': rec.account_capital_index_id.id if rec.account_capital_index_id else rec.loan_application_ids.account_capital_index_id.id,
-                    'debit': 0, 'credit': rec.amount_capital_index_bs,
-                    'partner_id': rec.loan_application_ids.partner_id.id,
-                    'amount_currency': 0
-                })
-                if not (rec.capital_index_initial_bolivianos == 0):
-                    move_line.append(data)
-                    amount = rec.amount_capital_index_bs + amount
-                data = (0, 0, {
-                    'account_id': rec.account_interest_base.id if rec.account_interest_base else rec.loan_application_ids.account_interest_base.id,
-                    'debit': 0, 'credit': rec.amount_interest_bs,
-                    'partner_id': rec.loan_application_ids.partner_id.id,
-                    'amount_currency': 0
-                })
+            if not journal_id:
+                raise ValidationError(_("Debe seleccionar un Diario de Ingreso antes de generar el asiento."))
 
-                if not (rec.interest_base_bolivianos == 0):
-                    move_line.append(data)
-                    amount = rec.amount_interest_bs + amount
-                data = (0, 0, {
-                    'account_id': rec.account_res_social.id if rec.account_res_social else rec.loan_application_ids.account_interest_surplus.id,
-                    'debit': 0, 'credit': rec.amount_res_social_bs,
-                    'partner_id': rec.loan_application_ids.partner_id.id,
-                    'amount_currency': 0
-                })
-                if not (rec.res_social_bolivianos == 0):
-                    move_line.append(data)
-                    amount = rec.amount_res_social_bs + amount
-                data = (0, 0, {
-                    'account_id': rec.account_percentage_mindef.id if rec.account_percentage_mindef else rec.loan_application_ids.account_percentage_mindef.id,
-                    'debit': 0, 'credit': rec.amount_percentage_mindef_bs,
-                    'partner_id': rec.loan_application_ids.partner_id.id,
-                    'amount_currency': 0
-                })
-                if not (rec.percentage_amount_min_def_bolivianos == 0):
-                    move_line.append(data)
-                    amount = rec.amount_percentage_mindef_bs + amount
-                data = (0, 0, {
-                    'account_id': rec.account_overage_days.id if rec.account_overage_days else rec.loan_application_ids.account_surpluy_days.id,
-                    'debit': 0, 'credit': rec.amount_overage_days_bs,
-                    'partner_id': rec.loan_application_ids.partner_id.id,
-                    'amount_currency': 0
-                    })
-                if not (rec.interest_month_surpluy_bolivianos == 0):
-                    move_line.append(data)
-                    amount = rec.amount_overage_days_bs + amount
-                data = (0, 0, {
-                    'account_id': rec.account_overage_amount.id if rec.account_overage_amount else rec.loan_application_ids.account_surpluy_days.id,
-                    'debit': 0, 'credit': rec.amount_overage,
-                    'partner_id': rec.loan_application_ids.partner_id.id,
-                    'amount_currency': 0
-                    })
-                if not (rec.amount_overage == 0):
-                    amount = rec.amount_overage + amount
-                    move_line.append(data)
+            if rec.state == 'transfer' or rec.state == 'amortization':
+                income_account_id = rec.account_income_id.id if rec.account_income_id else rec.loan_application_ids.account_income.id
+                if rec.amount_payment:
+                    if not income_account_id:
+                        raise ValidationError(_("Debe seleccionar una Cuenta de Ingreso antes de generar el asiento."))
+                    move_line.append((0, 0, {
+                        'account_id': income_account_id,
+                        'debit': rec.amount_payment,
+                        'credit': 0,
+                        'partner_id': rec.loan_application_ids.partner_id.id,
+                        'amount_currency': 0
+                    }))
+                if rec.amount_capital_index_bs:
+                    move_line.append((0, 0, {
+                        'account_id': rec.account_capital_index_id.id if rec.account_capital_index_id else rec.loan_application_ids.account_capital_index_id.id,
+                        'debit': 0, 'credit': rec.amount_capital_index_bs,
+                        'partner_id': rec.loan_application_ids.partner_id.id,
+                        'amount_currency': 0
+                    }))
+                    amount += rec.amount_capital_index_bs
+                if rec.amount_interest_bs:
+                    move_line.append((0, 0, {
+                        'account_id': rec.account_interest_base.id if rec.account_interest_base else rec.loan_application_ids.account_interest_base.id,
+                        'debit': 0, 'credit': rec.amount_interest_bs,
+                        'partner_id': rec.loan_application_ids.partner_id.id,
+                        'amount_currency': 0
+                    }))
+                    amount += rec.amount_interest_bs
+                if rec.amount_res_social_bs:
+                    move_line.append((0, 0, {
+                        'account_id': rec.account_res_social.id if rec.account_res_social else rec.loan_application_ids.account_interest_surplus.id,
+                        'debit': 0, 'credit': rec.amount_res_social_bs,
+                        'partner_id': rec.loan_application_ids.partner_id.id,
+                        'amount_currency': 0
+                    }))
+                    amount += rec.amount_res_social_bs
+                if rec.amount_percentage_mindef_bs:
+                    move_line.append((0, 0, {
+                        'account_id': rec.account_percentage_mindef.id if rec.account_percentage_mindef else rec.loan_application_ids.account_percentage_mindef.id,
+                        'debit': 0, 'credit': rec.amount_percentage_mindef_bs,
+                        'partner_id': rec.loan_application_ids.partner_id.id,
+                        'amount_currency': 0
+                    }))
+                    amount += rec.amount_percentage_mindef_bs
+                if rec.amount_overage_days_bs:
+                    move_line.append((0, 0, {
+                        'account_id': rec.account_overage_days.id if rec.account_overage_days else rec.loan_application_ids.account_surpluy_days.id,
+                        'debit': 0, 'credit': rec.amount_overage_days_bs,
+                        'partner_id': rec.loan_application_ids.partner_id.id,
+                        'amount_currency': 0
+                    }))
+                    amount += rec.amount_overage_days_bs
+                if rec.amount_overage:
+                    move_line.append((0, 0, {
+                        'account_id': rec.account_overage_amount.id if rec.account_overage_amount else rec.loan_application_ids.account_surpluy_days.id,
+                        'debit': 0, 'credit': rec.amount_overage,
+                        'partner_id': rec.loan_application_ids.partner_id.id,
+                        'amount_currency': 0
+                    }))
+                    amount += rec.amount_overage
             if rec.amount_payment >= amount:
                 validate = round(rec.amount_payment - amount, 2) if round(rec.amount_payment - amount, 2) > 0 else 0
-                data = (0, 0, {
-                    'account_id': rec.account_overage_amount.id if rec.account_overage_amount else rec.loan_application_ids.account_surpluy_days.id,
-                    'debit': 0, 'credit': validate,
-                    'partner_id': rec.loan_application_ids.partner_id.id,
-                    'amount_currency': 0
-                    })
-
-                if not (validate == 0):
-                    move_line.append(data)
+                if validate:
+                    move_line.append((0, 0, {
+                        'account_id': rec.account_overage_amount.id if rec.account_overage_amount else rec.loan_application_ids.account_surpluy_days.id,
+                        'debit': 0, 'credit': validate,
+                        'partner_id': rec.loan_application_ids.partner_id.id,
+                        'amount_currency': 0
+                    }))
             move_vals = {
                 "date": rec.date_payment,
                 "journal_id": journal_id,
-                "ref": "PAGO PREST" + " " + rec.loan_application_ids.partner_id.name + " " + rec.period,
-                # "company_id": payment.company_id.id,
-                # "name": "name test",
+                "ref": "PAGO PREST " + (rec.loan_application_ids.partner_id.name or '') + " " + (rec.period or ''),
                 "state": "draft",
                 "line_ids": move_line,
             }
@@ -486,11 +479,14 @@ class LoanPayment(models.Model):
         for record in self:
             record.amount_income = record.amount_payment
             record.amount_capital_index = record.capital_index_initial
-            record.amount_interest = record.interest_base
-            record.amount_res_social = record.res_social
+            if record.with_guarantor in ('mortgage', 'mortgage_especial'):
+                record.amount_interest = record.interest_base_mortgage
+                record.amount_res_social = record.res_mortgage
+            else:
+                record.amount_interest = record.interest_base
+                record.amount_res_social = record.res_social
             record.amount_percentage_mindef = record.percentage_amount_min_def
             record.amount_overage_days = record.interest_month_surpluy
-            # record.amount_sum = record.amount_capital_index + record.amount_interest + record.amount_res_social + record.amount_percentage_mindef + record.amount_overage_days
 
     @api.depends('amount_income', 'amount_capital_index', 'amount_interest', 'amount_res_social',
                  'amount_percentage_mindef', 'amount_overage_days', 'amount_overage')

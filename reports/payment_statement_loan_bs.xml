@@ -106,6 +106,9 @@
                                             <t t-if="o.with_guarantor == 'loan_guarantor' or o.with_guarantor == 'no_loan_guarantor'">
                                                 <span t-field="o.monthly_interest"/>
                                             </t>
+                                            <t t-if="o.with_guarantor == 'mortgage_especial'">
+                                                <span t-field="o.mortgage_especial_loan"/>
+                                            </t>
                                         </td>
                                     </tr>
                                     <tr>
@@ -116,10 +119,10 @@
                                             <span t-field="o.partner_id.category_partner_id"/>
                                         </td>
                                         <td>
-                                            <strong>CAPITAL DE PRESTAMO $</strong>
+                                            <strong>CAPITAL DE PRESTAMO Bs</strong>
                                         </td>
                                         <td>
-                                            <span t-field="o.amount_loan_dollars"></span>
+                                            <span t-field="o.amount_loan"/>
                                         </td>
                                     </tr>
                                     <tr>
@@ -214,7 +217,7 @@
                                             </t>
                                         </td>
                                     </tr>
-                                    <tr>
+                                    <tr t-if="o.loan_currency_mode != 'bob'">
                                         <td></td>
                                         <td></td>
                                         <td>
@@ -281,11 +284,17 @@
                                             <t t-if="o.with_guarantor == 'mortgage'">
                                                 <th style=" width:70px;" class="align-middle">0.207%</th>
                                             </t>
+                                            <t t-if="o.with_guarantor == 'mortgage_especial'">
+                                                <th style=" width:70px;" class="align-middle">INT. ESP.</th>
+                                            </t>
                                             <t t-if="o.with_guarantor == 'loan_guarantor' or o.with_guarantor == 'no_loan_guarantor'">
                                                 <th style=" width:50px;" class="align-middle">F.C.0.04%</th>
                                             </t>
                                             <t t-if="o.with_guarantor == 'mortgage'">
                                                 <th style=" width:50px;" class="align-middle">P.H.0.04%</th>
+                                            </t>
+                                            <t t-if="o.with_guarantor == 'mortgage_especial'">
+                                                <th style=" width:50px;" class="align-middle">F.C. ESP.</th>
                                             </t>
                                             <th style=" width:40px;" class="align-middle">SALDO CAPITAL</th>
                                             <th style=" width:40px;" class="align-middle">D/E</th>
@@ -331,9 +340,9 @@
                                                         <t t-esc="'{:,.2f}'.format(p.interest_base_bolivianos or 0.0).replace(',', 'X').replace('.', ',').replace('X', '.')"/>
                                                     </td>
                                                 </t>
-                                                <t t-if="p.with_guarantor == 'mortgage'">
+                                                <t t-if="p.with_guarantor in ['mortgage', 'mortgage_especial']">
                                                     <td class="align-middle text-center">
-                                                        <t t-esc="'{:,.2f}'.format(p.interest_base_mortgage or 0.0).replace(',', 'X').replace('.', ',').replace('X', '.')"/>
+                                                        <t t-esc="'{:,.2f}'.format(p.interest_base_mortgage_bs or 0.0).replace(',', 'X').replace('.', ',').replace('X', '.')"/>
                                                     </td>
                                                 </t>
 
@@ -342,9 +351,9 @@
                                                         <t t-esc="'{:,.2f}'.format(p.res_social_bolivianos or 0.0).replace(',', 'X').replace('.', ',').replace('X', '.')"/>
                                                     </td>
                                                 </t>
-                                                <t t-if="p.with_guarantor == 'mortgage'">
+                                                <t t-if="p.with_guarantor in ['mortgage', 'mortgage_especial']">
                                                     <td class="align-middle text-center">
-                                                        <t t-esc="'{:,.2f}'.format(p.res_mortgage or 0.0).replace(',', 'X').replace('.', ',').replace('X', '.')"/>
+                                                        <t t-esc="'{:,.2f}'.format(p.res_mortgage_bolivianos or 0.0).replace(',', 'X').replace('.', ',').replace('X', '.')"/>
                                                     </td>
                                                 </t>
 
@@ -358,7 +367,7 @@
                                                     <t t-esc="'{:,.2f}'.format(p.percentage_amount_min_def_bolivianos or 0.0).replace(',', 'X').replace('.', ',').replace('X', '.')"/>
                                                 </td>
                                                 <td class="align-middle text-center">
-                                                    <t t-esc="'{:,.2f}'.format(p.amount_total_bolivianos or 0.0).replace(',', 'X').replace('.', ',').replace('X', '.')"/>
+                                                    <t t-esc="'{:,.2f}'.format(p.amount_total_bs or 0.0).replace(',', 'X').replace('.', ',').replace('X', '.')"/>
                                                 </td>
                                                 <td>
                                                     <span t-attf-class="#{ 'text-danger' if p.state == 'scheduled' or p.state == 'scheduled_mora' else '' }">

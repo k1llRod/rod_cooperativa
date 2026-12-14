@@ -8,8 +8,12 @@ class ReconcileLoan(models.TransientModel):
     _name = 'reconcile.loan'
     _description = 'Conciliar pagos de prestamos'
 
-    date_payment = fields.Date(string="Fecha de pago", require=True, default=fields.Date.today())
-    date_field_select = fields.Date(string="Fecha periodo", require=True, default=fields.Date.today() - relativedelta(months=1))
+    date_payment = fields.Date(string="Fecha de pago", required=True, default=fields.Date.context_today)
+    date_field_select = fields.Date(
+        string="Fecha periodo",
+        required=True,
+        default=lambda self: fields.Date.context_today(self) - relativedelta(months=1),
+    )
     month = fields.Char(string="Mes", compute="compute_date_format")
     year = fields.Char(string="Año", compute="compute_date_format")
     reconcile_records = fields.Integer(string="Registros para conciliar", readonly=True)
@@ -170,8 +174,11 @@ class ReconcileLoan(models.TransientModel):
         if not filing_cabinet_ids:
             raise UserError(_("No hay registros en borrador para el período %s.") % period)
 
-        # 2) Indexar por eit_item para búsqueda O(1)
-        filing_by_eit = {rec.eit_item: rec for rec in filing_cabinet_ids if rec.eit_item}
+        # 2) Indexar por eit_item preservando múltiples registros por socio
+        filing_by_eit = {}
+        for rec in filing_cabinet_ids:
+            if rec.eit_item:
+                filing_by_eit.setdefault(rec.eit_item, []).append(rec)
 
         # 3) Traer préstamos en progreso
         partner_loan_ids = Loan.search([('state', '=', 'progress')])
@@ -186,7 +193,8 @@ class ReconcileLoan(models.TransientModel):
             if not code_contact:
                 continue
 
-            filing = filing_by_eit.get(code_contact)
+            filings = filing_by_eit.get(code_contact) or []
+            filing = next((f for f in filings if f.state == 'draft'), None)
             if not filing:
                 continue
 
@@ -205,12 +213,12 @@ class ReconcileLoan(models.TransientModel):
             verify_period = payments_period.filtered(lambda p: p.state in conciliable_states)
 
             if not verify_period:
+                # Nunca sobrescribir pagos ya confirmados (ministry_defense, transfer, liquidación, etc.)
                 filing.write({
                     'state': 'no_reconciled',
                     'period_process': period,
                     'date_process': self.date_field_select,
                 })
-                payments_period.write({'state': 'not_discounted'})
                 continue
 
             # --- AQUÍ CAPTURAMOS EL PAGO ---
@@ -256,10 +264,10 @@ class ReconcileLoan(models.TransientModel):
         }
     def compute_reconcile_records(self):
         for record in self:
-            record.correct_registry = len(record.env['nominal.relationship.mindef.contributions'].search(
-                [('period_process', '=', record.month + '/' + record.year), ('state', '=', 'reconc')]))
+            record.correct_registry = len(record.env['nominal.relationship.mindef.loan'].search(
+                [('period_process', '=', record.month + '/' + record.year), ('state', '=', 'no_reconciled')]))
 
     def register_missing_payments(self):
         for record in self:
-            record.env['nominal.relationship.mindef.contributions'].search(
-                [('period_process', '=', record.month + '/' + record.year), ('state', '=','reconc')]).write({'state': 'draft'})
+            record.env['nominal.relationship.mindef.loan'].search(
+                [('period_process', '=', record.month + '/' + record.year), ('state', '=', 'no_reconciled')]).write({'state': 'draft'})

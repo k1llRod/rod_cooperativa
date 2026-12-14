@@ -6,7 +6,7 @@ class HomolagateForm(models.TransientModel):
     _name = 'homolagate.form.loan'
 
     # Campos del wizard
-    date_field = fields.Date(string='Fecha', required=True, default=fields.Date.today())
+    date_field = fields.Date(string='Fecha', required=True, default=fields.Date.context_today)
     month = fields.Char(string='Mes', compute='compute_period', readonly=True)
     year = fields.Char(string='Año', compute='compute_period', readonly=True)
     period = fields.Char(string='Periodo')

@@ -31,9 +31,11 @@ class FormAmortization(models.TransientModel):
     recalculate_capital_rest=fields.Float(string='Recalcular saldo capital $', compute='_compute_recalculate_capital_rest')
     month_rest=fields.Integer(string='Meses restantes')
     new_fixed_fee=fields.Float(string='Nueva cuota fija ($)', compute='_compute_index_loan_fixed_fee')
-    index_loan = fields.Float(string='Indice de prestamo ($)', compute='_compute_index_loan_fixed_fee')
     with_guarantor = fields.Selection(
-        [('loan_guarantor', 'Prestamo regular con garantes'), ('no_loan_guarantor', 'Prestamo regular sin garantes')],
+        [('loan_guarantor', 'Prestamo regular con garantes'),
+         ('no_loan_guarantor', 'Prestamo regular sin garantes'),
+         ('mortgage', 'Prestamo hipotecario'),
+         ('mortgage_especial', 'Prestamo especial')],
         string='Tipo de prestamo regular', related='data_loan_id.with_guarantor', store=True)
     monthly_interest_mortgage = fields.Float(string='Interes mensual hipotecario', related='data_loan_id.monthly_interest_mortgage', store=True)
     mortgage_loan = fields.Float(string='Prestamo hipotecario', related='data_loan_id.mortgage_loan', store=True)
@@ -46,34 +48,39 @@ class FormAmortization(models.TransientModel):
 
     @api.onchange('amount_amortization', 'month_amortization')
     def _compute_index_loan_fixed_fee(self):
-        if self.with_guarantor == 'loan_guarantor' or self.with_guarantor == 'no_loan_guarantor':
-            interest = (self.data_loan_id.monthly_interest + self.data_loan_id.contingency_fund) / 100
-            index_quantity = (1 - (1 + interest) ** (-self.month_amortization))
-            index_loan = interest / index_quantity if index_quantity != 0 else 0
-            self.new_fixed_fee = round(self.recalculate_capital_rest * index_loan,2)
-            percentage_amount_min_def = round(self.new_fixed_fee,2) * self.data_loan_id.amount_min_def
-            # self.new_fixed_fee = round(self.new_fixed_fee,2) + round(percentage_amount_min_def,2)
-        else:
-            interest = (self.monthly_interest_mortgage + self.mortgage_loan) / 100
-            index_quantity = (1 - (1 + interest) ** (-self.month_amortization))
-            index_loan = interest / index_quantity if index_quantity != 0 else 0
-            self.new_fixed_fee = self.recalculate_capital_rest * index_loan
-            percentage_amount_min_def = round(self.new_fixed_fee, 2) * self.data_loan_id.amount_min_def
-            self.new_fixed_fee = round(self.new_fixed_fee, 2) + round(percentage_amount_min_def, 2)
-            # self.pay_slip_balance = self.fixed_fee_bs * (100 / 40)
-            # self.new_fixed_fee = round(self.fixed_fee, 2) + round(self.interest_month_surpluy, 2) + round(
-            #     (self.amount_min_def * self.fixed_fee), 2)
+        for rec in self:
+            rec.fixed_fee = rec.data_loan_id.fixed_fee if rec.data_loan_id else 0.0
+            if not rec.month_amortization or rec.month_amortization <= 0:
+                rec.index_loan = 0.0
+                rec.new_fixed_fee = 0.0
+                continue
 
-            # record.total_capital_rest = record.capital_rest * 6.96
+            if rec.with_guarantor in ('loan_guarantor', 'no_loan_guarantor'):
+                interest = (rec.data_loan_id.monthly_interest + rec.data_loan_id.contingency_fund) / 100.0
+            elif rec.with_guarantor == 'mortgage_especial':
+                interest = (
+                    rec.data_loan_id.monthly_interest_mortgage_especial + rec.data_loan_id.mortgage_especial_loan
+                ) / 100.0
+            else:
+                interest = (rec.monthly_interest_mortgage + rec.mortgage_loan) / 100.0
+
+            index_quantity = (1 - (1 + interest) ** (-rec.month_amortization))
+            rec.index_loan = interest / index_quantity if index_quantity != 0 else 0.0
+            rec.new_fixed_fee = round(rec.recalculate_capital_rest * rec.index_loan, 2)
 
     def action_confirm(self):
-        unlink_registers = self.data_loan_id.loan_payment_ids.filtered(lambda x: x.state == 'draft').unlink()
+        self.ensure_one()
+        if not self.month_amortization or self.month_amortization <= 0:
+            raise ValidationError(_('La cantidad de meses a amortizar debe ser mayor a 0.'))
+        if not self.amount_amortization or self.amount_amortization <= 0:
+            raise ValidationError(_('El monto a amortizar debe ser mayor a 0.'))
+
+        self.data_loan_id.loan_payment_ids.filtered(lambda x: x.state == 'draft').unlink()
         count_amortization = len(self.data_loan_id.loan_payment_ids.filtered(lambda x: x.state == 'amortization'))
-        count_total_registers = len(self.data_loan_id.loan_payment_ids.filtered(lambda x: x.state == 'amortization' or x.state == 'ministry_defense' or x.state == 'transfer'))
         rate = self.data_loan_id._get_exchange_rate()
         create_loan_payment_amortization = self.env['loan.payment'].create({
             'loan_application_ids': self.data_loan_id.id,
-            'name': 'AMORT '+str(count_amortization+1),
+            'name': 'AMORT ' + str(count_amortization + 1),
             'date': self.date_amortization,
             'date_payment': self.date_amortization,
             'amount_payment': round(self.amount_amortization * rate, 2),
@@ -84,24 +91,13 @@ class FormAmortization(models.TransientModel):
             'state': 'amortization'
         })
         if create_loan_payment_amortization:
+            prev_payment = create_loan_payment_amortization
+            coa_commission = (1.25 / 100.0) * self.new_fixed_fee
+            percentage_amount_min_def = self.new_fixed_fee * self.data_loan_id.amount_min_def
             for i in range(1, self.month_amortization + 1):
-                coa_commission = (1.25 / 100) * self.new_fixed_fee
-                percentage_amount_min_def = self.new_fixed_fee * self.data_loan_id.amount_min_def
-                # capital_init = create_loan_payment_amortization.balance_capital
-                # date_payment = datetime.today()
-                date_payment = self.date_amortization
-                date_pivot = date_payment
-                date_payment = date_payment.replace(day=1)
-                date_payment = date_payment.replace(
-                    month=date_payment.month + 1 if date_pivot.month < 12 else 1)
-                date_payment = date_payment.replace(
-                    year=date_payment.year + 1 if date_pivot.month == 12 else date_payment.year)
-
-                capital_init = self.data_loan_id.loan_payment_ids[-1].balance_capital
-                date_payment = self.data_loan_id.loan_payment_ids[-1].date
-                date_payment = date_payment + relativedelta(months=+1)
-                date_payment = date_payment.replace(day=1)
-                self.env['loan.payment'].create({
+                capital_init = prev_payment.balance_capital
+                date_payment = (prev_payment.date + relativedelta(months=+1)).replace(day=1)
+                prev_payment = self.env['loan.payment'].create({
                     'name': 'Cuota ' + str(i),
                     'date': date_payment,
                     'capital_initial': capital_init,
@@ -109,24 +105,9 @@ class FormAmortization(models.TransientModel):
                     'loan_application_ids': self.data_loan_id.id,
                     'percentage_amount_min_def': percentage_amount_min_def,
                     'interest_month_surpluy': 0,
-                    # 'interest_month_surpluy': self.data_loan_id.interest_month_surpluy,
-                    # 'commission_min_def': amount_commission,
                     'coa_commission': coa_commission,
                     'state': 'draft',
                 })
-            # create_loan_payment = self.env['loan.payment'].create({
-            #     'loan_application_ids': self.data_loan_id.id,
-            #     'name': 'PAGO '+str(count_amortization+2),
-            #     'date': self.date_amortization,
-            #     'date_payment': self.date_amortization,
-            #     'amount_payment': self.new_fixed_fee,
-            #     'capital_initial': self.recalculate_capital_rest,
-            #     'capital_index_initial': self.new_fixed_fee - self.interest_days_rest,
-            #     'interest_month_surpluy': self.interest_days_rest,
-            #     'amount_total': self.new_fixed_fee,
-            #     'state': 'draft'
-            # })
-        a = 1
 
 
 

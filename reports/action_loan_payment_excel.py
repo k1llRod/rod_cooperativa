@@ -22,9 +22,7 @@ class LoanPaymentXlsx(models.AbstractModel):
         })
 
         sheet = workbook.add_worksheet("loan application")
-        headers = ['No.', 'CODIGO', 'GRADO', 'AP.PATERNO', 'AP.MATERNO', 'NOMBRES', 'ALTA', 'TIPO DE MONEDA', 'PERIODO',
-                   'D/MINDEF Bs']
-        headers = ['No.', 'CODIGO', 'GRADO', 'AP.PATERNO', 'AP.MATERNO', 'NOMBRES', 'ALTA','TIPO DE MONEDA', 'TOTAL DEUDA', 'MESES PLAZO', 'OBS.', ]
+        headers = ['No.', 'CODIGO', 'GRADO', 'AP.PATERNO', 'AP.MATERNO', 'NOMBRES', 'ALTA', 'TIPO DE MONEDA', 'TOTAL DEUDA', 'MESES PLAZO', 'OBS.']
         for c, h in enumerate(headers):
             sheet.write(0, c, h, fmt_title)
 
@@ -52,40 +50,41 @@ class LoanPaymentXlsx(models.AbstractModel):
             # sheet.write(row, 9, "001", fmt_text)
             # sheet.write(row, 10, "PRESTAMO", fmt_text)
             row += 1
-            rec.state = 'scheduled'  # Actualizar el estado a 'scheduled'
-            rec.date_scheduled = fields.Date.today()  # Asignar la fecha de programación
-            if rec.flag_collect_guarantors == True:
+            if rec.state == 'draft':
+                rec.state = 'scheduled'  # Solo programar cuotas en borrador (no pisar cuotas ya pagadas)
+                rec.date_scheduled = fields.Date.context_today(self)
+            if rec.flag_collect_guarantors:
                 guarantor_one = rec.guarantor_one
-                grade_guarantor_one = guarantor_one.category_partner_id if partner else ''
-                sheet.write(row, 0, row, fmt_yellow)
-                sheet.write(row, 1, getattr(guarantor_one, 'code_contact', '') or '', fmt_yellow)
-                sheet.write(row, 2, getattr(grade_guarantor_one, 'code_loan', '') or '', fmt_yellow)
-                sheet.write(row, 3, getattr(guarantor_one, 'paternal_surname', '') or '', fmt_yellow)
-                sheet.write(row, 4, getattr(guarantor_one, 'maternal_surname', '') or '', fmt_yellow)
-                nombres = getattr(guarantor_one, 'name_contact', None) or partner.display_name or ''
-                sheet.write(row, 5, nombres, fmt_yellow)
-                sheet.write(row, 6, 'ALTA', fmt_yellow)
-                sheet.write(row, 7, 'BS.', fmt_yellow)
-                sheet.write(row, 8, getattr(rec, 'amount_desc_guarantor_one', '') or '', fmt_yellow)
-                sheet.write(row, 9, '001', fmt_yellow)
-                sheet.write(row, 10, 'PRESTAMO-PAV', fmt_yellow)
-                # sheet.write(row, 7, getattr(rec, 'amount_desc_guarantor_one', '') or '', fmt_yellow)
-                row += 1
+                if guarantor_one:
+                    grade_guarantor_one = guarantor_one.category_partner_id
+                    sheet.write(row, 0, row, fmt_yellow)
+                    sheet.write(row, 1, getattr(guarantor_one, 'code_contact', '') or '', fmt_yellow)
+                    sheet.write(row, 2, getattr(grade_guarantor_one, 'code_loan', '') or '', fmt_yellow)
+                    sheet.write(row, 3, getattr(guarantor_one, 'paternal_surname', '') or '', fmt_yellow)
+                    sheet.write(row, 4, getattr(guarantor_one, 'maternal_surname', '') or '', fmt_yellow)
+                    nombres = getattr(guarantor_one, 'name_contact', None) or guarantor_one.display_name or ''
+                    sheet.write(row, 5, nombres, fmt_yellow)
+                    sheet.write(row, 6, 'ALTA', fmt_yellow)
+                    sheet.write(row, 7, 'BS.', fmt_yellow)
+                    sheet.write(row, 8, getattr(rec, 'amount_desc_guarantor_one', '') or '', fmt_yellow)
+                    sheet.write(row, 9, '001', fmt_yellow)
+                    sheet.write(row, 10, 'PRESTAMO-PAV', fmt_yellow)
+                    row += 1
 
                 guarantor_two = rec.guarantor_two
-                grade_guarantor_two = guarantor_two.category_partner_id if partner else ''
-                sheet.write(row, 0, row, fmt_yellow)
-                sheet.write(row, 1, getattr(guarantor_two, 'code_contact', '') or '', fmt_yellow)
-                sheet.write(row, 2, getattr(grade_guarantor_two, 'code_loan', '') or '', fmt_yellow)
-                sheet.write(row, 3, getattr(guarantor_two, 'paternal_surname', '') or '', fmt_yellow)
-                sheet.write(row, 4, getattr(guarantor_two, 'maternal_surname', '') or '', fmt_yellow)
-                nombres = getattr(guarantor_two, 'name_contact', None) or partner.display_name or ''
-                sheet.write(row, 5, nombres, fmt_yellow)
-                sheet.write(row, 6, 'ALTA', fmt_yellow)
-                sheet.write(row, 7, 'BS.', fmt_yellow)
-                sheet.write(row, 8, getattr(rec, 'amount_desc_guarantor_two', '') or '', fmt_yellow)
-                sheet.write(row, 9, '001', fmt_yellow)
-                sheet.write(row, 10, 'PRESTAMO-PAV', fmt_yellow)
-                # sheet.write(row, 7, getattr(rec, 'amount_desc_guarantor_two', '') or '', fmt_yellow)
-                row += 1
+                if guarantor_two:
+                    grade_guarantor_two = guarantor_two.category_partner_id
+                    sheet.write(row, 0, row, fmt_yellow)
+                    sheet.write(row, 1, getattr(guarantor_two, 'code_contact', '') or '', fmt_yellow)
+                    sheet.write(row, 2, getattr(grade_guarantor_two, 'code_loan', '') or '', fmt_yellow)
+                    sheet.write(row, 3, getattr(guarantor_two, 'paternal_surname', '') or '', fmt_yellow)
+                    sheet.write(row, 4, getattr(guarantor_two, 'maternal_surname', '') or '', fmt_yellow)
+                    nombres = getattr(guarantor_two, 'name_contact', None) or guarantor_two.display_name or ''
+                    sheet.write(row, 5, nombres, fmt_yellow)
+                    sheet.write(row, 6, 'ALTA', fmt_yellow)
+                    sheet.write(row, 7, 'BS.', fmt_yellow)
+                    sheet.write(row, 8, getattr(rec, 'amount_desc_guarantor_two', '') or '', fmt_yellow)
+                    sheet.write(row, 9, '001', fmt_yellow)
+                    sheet.write(row, 10, 'PRESTAMO-PAV', fmt_yellow)
+                    row += 1
 
