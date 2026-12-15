@@ -97,15 +97,19 @@
                                             <span t-field="o.partner_id"/>
                                         </td>
                                         <td>
-                                            <strong>TASA DE INTERES</strong>
+                                            <strong>TASA DE INTERES:</strong>
                                         </td>
                                         <td>
                                             <t t-if="o.with_guarantor == 'mortgage'">
                                                 <span t-field="o.monthly_interest_mortgage"/>
                                             </t>
-                                            <t t-if="o.with_guarantor == 'loan_guarantor' or o.with_guarantor == 'no_loan_guarantor'">
+                                            <t t-elif="o.with_guarantor in ('loan_guarantor', 'no_loan_guarantor')">
                                                 <span t-field="o.monthly_interest"/>
                                             </t>
+                                            <t t-elif="o.with_guarantor == 'mortgage_especial'">
+                                                <span t-field="o.mortgage_especial_loan"/>
+                                            </t>
+                                             %
                                         </td>
                                     </tr>
                                     <tr>
@@ -358,7 +362,7 @@
                                                     <t t-esc="'{:,.2f}'.format(p.percentage_amount_min_def_bolivianos or 0.0).replace(',', 'X').replace('.', ',').replace('X', '.')"/>
                                                 </td>
                                                 <td class="align-middle text-center">
-                                                    <t t-esc="'{:,.2f}'.format(p.amount_total_bolivianos or 0.0).replace(',', 'X').replace('.', ',').replace('X', '.')"/>
+                                                    <t t-esc="'{:,.2f}'.format(p.amount_total_bs or 0.0).replace(',', 'X').replace('.', ',').replace('X', '.')"/>
                                                 </td>
                                                 <td>
                                                     <span t-attf-class="#{ 'text-danger' if p.state == 'scheduled' or p.state == 'scheduled_mora' else '' }">
