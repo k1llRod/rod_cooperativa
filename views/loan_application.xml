@@ -190,11 +190,28 @@
                                        options="{'precision': 6}"/>
                                 <!--                                <field name="index_loan_bs" readonly="1" widget="monetary" />-->
                                 <field name="amount_min_def" readonly="1"/>
-                                <field name="fixed_fee" readonly="1" widget="monetary"
+
+                                <label for="fixed_fee" class="text-success font-weight-bold"
+                                       attrs="{'invisible': [('loan_currency_mode', '=', 'bob')]}"/>
+                                <field name="fixed_fee" nolabel="1" readonly="1" widget="monetary"
+                                       class="text-success font-weight-bold"
                                        options="{'currency_field': 'currency_id_dollar'}"
                                        attrs="{'invisible': [('loan_currency_mode', '=', 'bob')]}"/>
-                                <field name="fixed_fee_bs" readonly="1" widget="monetary"/>
-                                <field name="total_fixed_fee" attrs="{'invisible': [('loan_currency_mode', '=', 'bob')]}"/>
+
+                                <label for="fixed_fee_bs" class="text-success font-weight-bold"/>
+                                <field name="fixed_fee_bs" nolabel="1" readonly="1" widget="monetary"
+                                       class="text-success font-weight-bold"/>
+
+                                <label for="total_fixed_fee" class="text-success font-weight-bold"
+                                       attrs="{'invisible': [('loan_currency_mode', '=', 'bob')]}"/>
+                                <field name="total_fixed_fee" nolabel="1"
+                                       class="text-success font-weight-bold"
+                                       attrs="{'invisible': [('loan_currency_mode', '=', 'bob')]}"/>
+
+                                <label for="total_fixed_fee_bs" class="text-success font-weight-bold"/>
+                                <field name="total_fixed_fee_bs" nolabel="1" readonly="1" widget="monetary"
+                                       class="text-success font-weight-bold"/>
+
                                 <field name="pay_slip_balance" readonly="1"/>
                                 <field name="surplus_days"/>
                                 <field name="interest_month_surpluy"/>

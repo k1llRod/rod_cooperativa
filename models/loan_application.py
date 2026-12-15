@@ -88,6 +88,8 @@ class LoanApplication(models.Model):
     fixed_fee_bs = fields.Float(string='Cuota fija (Bs)', compute='_compute_index_loan_fixed_fee_bs', currency_field='currency_id')
     total_fixed_fee = fields.Monetary(string='Total cuota fija', compute='_compute_index_loan_fixed_fee', store=True, currency_field='currency_id_dollar')
     date_application = fields.Date(string='Fecha de solicitud', default=fields.Date.context_today)
+    total_fixed_fee_bs = fields.Monetary(string='Total cuota fija Bs', compute='_compute_index_loan_fixed_fee_bs', currency_field='currency_id')
+    date_application = fields.Date(string='Fecha de solicitud', default=fields.Date.today())
     date_approval = fields.Date(string='Fecha de aprobacion')
     with_guarantor = fields.Selection(string='Tipo de prestamo regular',
                                       selection=[('loan_guarantor', 'Prestamo regular con garantes'),
@@ -562,10 +564,11 @@ class LoanApplication(models.Model):
                     cat, 'limit_amount_dollars', getattr(cat, 'max_limit_amount_dollars', 0)
                 ) if cat else 0
 
-    @api.depends('fixed_fee')
+    @api.depends('fixed_fee','total_fixed_fee')
     def _compute_index_loan_fixed_fee_bs(self):
         for rec in self:
             rec.fixed_fee_bs = rec.fixed_fee * rec._get_exchange_rate()
+            rec.total_fixed_fee_bs = rec.total_fixed_fee * rec._get_exchange_rate()
 
     def return_draft(self):
         self.state = 'init'
