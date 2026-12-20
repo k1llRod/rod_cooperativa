@@ -16,9 +16,9 @@
                             <field name="date_application" readonly="1"/>
                             <field name="date_approval" readonly="1"/>
 <!--                            <field name="payment_count"/>-->
-                            <field name="balance_capital"/>
+                            <field name="balance_capital" attrs="{'invisible': [('loan_currency_mode', '=', 'bob')]}"/>
                             <field name="balance_capital_bolivianos"/>
-                            <field name="balance_total_interest_month"/>
+                            <field name="balance_total_interest_month" attrs="{'invisible': [('loan_currency_mode', '=', 'bob')]}"/>
                             <field name="balance_total_interest_month_bolivianos"/>
                             <field name="balance_total" attrs="{'invisible': [('loan_currency_mode', '=', 'bob')]}"/>
                             <field name="balance_total_bolivianos"/>

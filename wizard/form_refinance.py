@@ -32,34 +32,66 @@ class FormRefinance(models.TransientModel):
         self.env['ir.config_parameter'].sudo().get_param('rod_cooperativa.percentage_commission_min_def')),
                                       digits=(6, 3))
     flag_expansion = fields.Boolean(string='Ampliacion')
-    @api.onchange('month_refinance','amount_refinance')
-    def _compute_index_loan_fixed_fee(self):
-        try:
-            interest = (self.monthly_interest + self.contingency_fund) / 100
-            index_quantity = (1 - (1 + interest) ** (-self.month_refinance))
-            self.index_loan = interest / index_quantity if index_quantity != 0 else 0
-            self.fixed_fee = self.amount_refinance * self.index_loan
-        except:
-            self.index_loan = 0
 
-    def _int_or_false(env, key):
-        val = env['ir.config_parameter'].sudo().get_param(key)
-        try:
-            return int(val) if val and val not in ('False', 'false', '0') else False
-        except (TypeError, ValueError):
-            return False
+    @api.depends('month_refinance', 'amount_refinance', 'data_loan_id', 'monthly_interest', 'contingency_fund')
+    def _compute_index_loan_fixed_fee(self):
+        for rec in self:
+            try:
+                if not rec.month_refinance or rec.month_refinance <= 0:
+                    rec.index_loan = 0.0
+                    rec.fixed_fee = 0.0
+                    continue
+                loan = rec.data_loan_id
+                if loan and loan.with_guarantor == 'mortgage_especial':
+                    interest = (loan.monthly_interest_mortgage_especial + loan.mortgage_especial_loan) / 100.0
+                elif loan and loan.with_guarantor == 'mortgage':
+                    interest = (loan.monthly_interest_mortgage + loan.mortgage_loan) / 100.0
+                else:
+                    interest = (rec.monthly_interest + rec.contingency_fund) / 100.0
+                index_quantity = (1 - (1 + interest) ** (-rec.month_refinance))
+                rec.index_loan = interest / index_quantity if index_quantity != 0 else 0.0
+                rec.fixed_fee = round((rec.amount_refinance or 0.0) * rec.index_loan, 2)
+            except Exception:
+                rec.index_loan = 0.0
+                rec.fixed_fee = 0.0
+
+    def _validate_refinance(self):
+        self.ensure_one()
+        if not self.data_loan_id or self.data_loan_id.state != 'progress':
+            raise ValidationError(_(
+                "Solo se puede refinanciar o ampliar un préstamo que esté en estado 'En Proceso'."
+            ))
+        if not self.amount_refinance or self.amount_refinance <= 0:
+            raise ValidationError(_("El monto a refinanciar debe ser mayor a 0."))
+        if not self.month_refinance or self.month_refinance <= 0:
+            raise ValidationError(_("La cantidad de meses a refinanciar debe ser mayor a 0."))
+        if round(self.amount_delivered or 0.0, 2) < 0:
+            raise ValidationError(_(
+                "El monto a entregar (%.2f Bs.) no puede ser negativo. "
+                "El monto a refinanciar debe cubrir el saldo pendiente del préstamo."
+            ) % (self.amount_delivered or 0.0))
+
+    def _get_effective_interest_days_rest(self):
+        """Retorna el saldo de días excedentes que realmente se descuenta en el egreso."""
+        self.ensure_one()
+        if self.flag_expansion:
+            return 0.0
+        if self.capital_rest_scheduled > 0:
+            return round(self.interest_days_rest_scheduled or 0.0, 2)
+        return round(self.interest_days_rest or 0.0, 2)
 
     def init_refinance(self):
-        """Entrada del botón: verifica pagos programados y, si hay, abre confirmación."""
+        """Entrada del botón: valida datos, verifica pagos programados y, si hay, abre confirmación."""
         self.ensure_one()
+        self._validate_refinance()
         programmed = self.data_loan_id.loan_payment_ids.filtered(lambda p: p.state == 'scheduled')
         if programmed:
             # --- Construir etiquetas de periodo únicas y ordenadas ---
             period_labels = []
             for p in programmed:
-                val = getattr(p, 'period', False)  # si tu campo es period_id, igual funciona por display_name
-                period_labels.append(val)
-            # únicos y ordenados
+                val = getattr(p, 'period', False)
+                if val:
+                    period_labels.append(val)
             unique_periods = sorted(set(period_labels))
             periods_str = ', '.join(unique_periods) if unique_periods else _('(sin periodo)')
 
@@ -85,70 +117,61 @@ class FormRefinance(models.TransientModel):
         return self._do_refinance()
 
     def _do_refinance(self):
-        """Ejecución real del refinanciamiento (crea el nuevo loan y cambia estado del actual)."""
+        """Ejecución real del refinanciamiento (crea el nuevo loan, limpia borradores y cambia estado del actual)."""
         self.ensure_one()
+        self._validate_refinance()
 
-        ICP = self.env['ir.config_parameter'].sudo()
+        interest_days_effective = self._get_effective_interest_days_rest()
+        amount_delivered_bs = round(self.amount_delivered or 0.0, 2)
+        amount_refinance_bs = round(self.amount_refinance or 0.0, 2)
 
-        # Leer y convertir IDs de cuentas SIN helper
-        raw_loan = ICP.get_param('rod_cooperativa.account_loan_id')
-        raw_egreso = ICP.get_param('rod_cooperativa.account_egreso_id')
-        raw_refi = ICP.get_param('rod_cooperativa.account_monto_refinanciamiento')
-        raw_meses = ICP.get_param('rod_cooperativa.account_monto_meses_interes')  # clave corregida
-
-        acc_loan_id = int(str(raw_loan).strip()) if raw_loan and str(raw_loan).strip().isdigit() and str(
-            raw_loan).strip() != '0' else False
-        acc_egreso_id = int(str(raw_egreso).strip()) if raw_egreso and str(raw_egreso).strip().isdigit() and str(
-            raw_egreso).strip() != '0' else False
-        acc_refi_id = int(str(raw_refi).strip()) if raw_refi and str(raw_refi).strip().isdigit() and str(
-            raw_refi).strip() != '0' else False
-        acc_meses_interes_id = int(str(raw_meses).strip()) if raw_meses and str(raw_meses).strip().isdigit() and str(
-            raw_meses).strip() != '0' else False
-
-        new_loan = self.env['loan.application'].create({
+        # Crea el nuevo préstamo heredando with_guarantor (loan.application.create carga loan.accounting.config)
+        create_vals = {
             'name': self.name,
-            'type_loan': 'regular',
+            'type_loan': self.data_loan_id.type_loan or 'regular',
+            'with_guarantor': self.data_loan_id.with_guarantor,
             'loan_currency_mode': 'bob',
             'value_dolar': 1.0,
             'partner_id': self.data_loan_id.partner_id.id,
             'months_quantity': self.month_refinance,
-            'amount_loan': self.amount_refinance,
-            'amount_loan_dollars': self.amount_refinance,
+            'amount_loan': amount_refinance_bs,
+            'amount_loan_dollars': amount_refinance_bs,
             'date_application': self.date_refinance,
             'refinance_loan_id': self.data_loan_id.id,
-            'amount_devolution': self.amount_delivered,
-            'amount_devolution_bs': self.amount_delivered,
-            'interest_day_rest': self.interest_days_rest,
-            'interest_day_rest_bs': self.interest_days_rest,
-            'total_interest_month_surpluy': self.interest_days_rest,
-            # No asignamos cuentas aquí para no pelear con onchanges
+            'amount_devolution': amount_delivered_bs,
+            'amount_devolution_bs': amount_delivered_bs,
+            'interest_day_rest': interest_days_effective,
+            'interest_day_rest_bs': interest_days_effective,
             'state': 'init',
-        })
+        }
+        new_loan = self.env['loan.application'].create(create_vals)
 
         if not new_loan:
             raise ValidationError(_('Error en el proceso de refinanciamiento'))
 
-        # Ejecuta cálculos que puedan pisar campos
-        new_loan._onchange_amount_loan_dollars()
-        new_loan._onchange_amount_devolution()
-        new_loan._compute_change_dollars_bolivian()
-        new_loan._onchange_interest_day_rest()
+        # Respaldo con parámetros legacy de Ajustes SOLO si alguna cuenta quedó vacía tras loan.accounting.config
+        ICP = self.env['ir.config_parameter'].sudo()
+        legacy_map = {
+            'account_loan_id': 'rod_cooperativa.account_loan_id',
+            'account_egreso_id': 'rod_cooperativa.account_egreso_id',
+            'account_monto_refinanciamiento': 'rod_cooperativa.account_monto_refinanciamiento',
+            'account_monto_meses_interes': 'rod_cooperativa.account_monto_meses_interes',
+        }
+        fallback_vals = {}
+        for field_name, param_key in legacy_map.items():
+            if not new_loan[field_name]:
+                raw_val = ICP.get_param(param_key)
+                raw_str = str(raw_val).strip() if raw_val else ''
+                if raw_str.isdigit() and raw_str != '0':
+                    fallback_vals[field_name] = int(raw_str)
+        if fallback_vals:
+            new_loan.write(fallback_vals)
 
-        # Ahora sí, escribe cuentas (Many2one) como enteros válidos
-        write_vals = {}
-        if acc_loan_id:
-            write_vals['account_loan_id'] = acc_loan_id
-        if acc_egreso_id:
-            write_vals['account_egreso_id'] = acc_egreso_id
-        if acc_refi_id:
-            write_vals['account_monto_refinanciamiento'] = acc_refi_id
-        if acc_meses_interes_id:
-            write_vals['account_monto_meses_interes'] = acc_meses_interes_id
+        # Limpia únicamente cuotas en Borrador del préstamo original y actualiza su estado
+        draft_payments = self.data_loan_id.loan_payment_ids.filtered(lambda p: p.state == 'draft')
+        if draft_payments:
+            draft_payments.unlink()
 
-        if write_vals:
-            new_loan.write(write_vals)
-
-        # Cambia estado del préstamo original
         new_state = 'expansion' if self.flag_expansion else 'refinanced'
         self.data_loan_id.state = new_state
 
@@ -161,16 +184,36 @@ class FormRefinance(models.TransientModel):
             'target': 'current',
         }
 
-    @api.depends('amount_refinance','flag_expansion')
+    @api.depends(
+        'amount_refinance', 'flag_expansion',
+        'capital_rest', 'capital_rest_scheduled',
+        'interest_days_rest', 'interest_days_rest_scheduled',
+    )
     def _compute_amount_delivered(self):
         for rec in self:
-            if rec.flag_expansion == False:
+            if not rec.flag_expansion:
                 if rec.capital_rest_scheduled > 0:
-                    rec.amount_delivered = rec.amount_refinance - rec.capital_rest_scheduled - rec.interest_days_rest_scheduled
+                    rec.amount_delivered = round(
+                        (rec.amount_refinance or 0.0)
+                        - (rec.capital_rest_scheduled or 0.0)
+                        - (rec.interest_days_rest_scheduled or 0.0),
+                        2,
+                    )
                 else:
-                    rec.amount_delivered = rec.amount_refinance - rec.capital_rest - rec.interest_days_rest
+                    rec.amount_delivered = round(
+                        (rec.amount_refinance or 0.0)
+                        - (rec.capital_rest or 0.0)
+                        - (rec.interest_days_rest or 0.0),
+                        2,
+                    )
             else:
                 if rec.capital_rest_scheduled > 0:
-                    rec.amount_delivered = rec.amount_refinance - rec.capital_rest_scheduled
+                    rec.amount_delivered = round(
+                        (rec.amount_refinance or 0.0) - (rec.capital_rest_scheduled or 0.0),
+                        2,
+                    )
                 else:
-                    rec.amount_delivered = rec.amount_refinance - rec.capital_rest
+                    rec.amount_delivered = round(
+                        (rec.amount_refinance or 0.0) - (rec.capital_rest or 0.0),
+                        2,
+                    )

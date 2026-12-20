@@ -11,3 +11,4 @@ from . import family
 from . import nominal_relationship_mindef_loan
 from . import post_mortem
 from . import finalized_loan
+from . import loan_accounting_config

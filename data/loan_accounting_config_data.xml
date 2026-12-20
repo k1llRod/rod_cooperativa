@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <data noupdate="1">
+        <record id="loan_accounting_config_guarantor" model="loan.accounting.config">
+            <field name="with_guarantor">loan_guarantor</field>
+        </record>
+        <record id="loan_accounting_config_no_guarantor" model="loan.accounting.config">
+            <field name="with_guarantor">no_loan_guarantor</field>
+        </record>
+        <record id="loan_accounting_config_mortgage" model="loan.accounting.config">
+            <field name="with_guarantor">mortgage</field>
+        </record>
+        <record id="loan_accounting_config_mortgage_especial" model="loan.accounting.config">
+            <field name="with_guarantor">mortgage_especial</field>
+        </record>
+    </data>
+</odoo>

@@ -1,5 +1,5 @@
 from odoo import api, fields, models, tools, _
-from odoo.exceptions import ValidationError
+from odoo.exceptions import AccessError, ValidationError
 from odoo.tools import sql
 
 
@@ -295,44 +295,45 @@ class LoanPayment(models.Model):
             rec.res_social = 0.0
             rec.res_mortgage = 0.0
             guarantor_type = rec.loan_application_ids.with_guarantor
-            if guarantor_type in ('loan_guarantor', 'no_loan_guarantor') and rec.state not in special_states:
-                rec.interest = rec.capital_initial * interest
-                rec.interest_base = rec.capital_initial * (percentage_interest / 100.0)
-                rec.res_social = round(rec.capital_initial * (contingency_found / 100.0), 2)
-                rec.capital_index_initial = round(rec.mount - rec.interest, 2)
+            if rec.state not in special_states:
+                if guarantor_type in ('loan_guarantor', 'no_loan_guarantor'):
+                    rec.interest = rec.capital_initial * interest
+                    rec.interest_base = rec.capital_initial * (percentage_interest / 100.0)
+                    rec.res_social = round(rec.capital_initial * (contingency_found / 100.0), 2)
+                    rec.capital_index_initial = round(rec.mount - rec.interest, 2)
 
-            elif guarantor_type == 'mortgage':
-                rec.interest_mortgage = rec.capital_initial * interest_mortgage
-                rec.interest_base_mortgage = rec.capital_initial * (percentage_interest_mortgage / 100.0)
-                rec.res_mortgage = round(rec.capital_initial * (mortgage_loan / 100.0), 2)
-                rec.capital_index_initial = round(rec.mount - rec.interest_mortgage, 2)
+                elif guarantor_type == 'mortgage':
+                    rec.interest_mortgage = rec.capital_initial * interest_mortgage
+                    rec.interest_base_mortgage = rec.capital_initial * (percentage_interest_mortgage / 100.0)
+                    rec.res_mortgage = round(rec.capital_initial * (mortgage_loan / 100.0), 2)
+                    rec.capital_index_initial = round(rec.mount - rec.interest_mortgage, 2)
 
-            elif guarantor_type == 'mortgage_especial':
-                rec.interest_mortgage = rec.capital_initial * interest_mortgage_especial
-                rec.interest_base_mortgage = rec.capital_initial * (mortgage_loan_especial / 100.0)
-                rec.res_mortgage = round(rec.capital_initial * (monthly_interest_mortgage_especial / 100.0), 2)
-                rec.capital_index_initial = round(rec.mount - rec.interest_mortgage, 2)
+                elif guarantor_type == 'mortgage_especial':
+                    rec.interest_mortgage = rec.capital_initial * interest_mortgage_especial
+                    rec.interest_base_mortgage = rec.capital_initial * (mortgage_loan_especial / 100.0)
+                    rec.res_mortgage = round(rec.capital_initial * (monthly_interest_mortgage_especial / 100.0), 2)
+                    rec.capital_index_initial = round(rec.mount - rec.interest_mortgage, 2)
 
             rec.balance_capital = rec.capital_initial - rec.capital_index_initial
-            if -1.0 <= rec.balance_capital <= 1.0:
-                if (rec.loan_application_ids.with_guarantor == 'loan_guarantor' or rec.loan_application_ids.with_guarantor == 'no_loan_guarantor') and not (
-                        rec.state == 'amortization' or rec.state == 'debt_settlement_mindef' or rec.state == 'debt_settlement_deposit' or rec.state == 'debt_settlement_contributions'):
-                    rec.capital_index_initial = round(rec.mount - rec.interest + rec.balance_capital, 2)
-                if rec.loan_application_ids.with_guarantor == 'mortgage':
-                    rec.capital_index_initial = round(rec.mount - rec.interest_mortgage + rec.balance_capital, 2)
-                if rec.loan_application_ids.with_guarantor == 'mortgage_especial':
-                    rec.capital_index_initial = round(rec.mount - rec.interest_mortgage + rec.balance_capital, 2)
-                rec.balance_capital = rec.capital_initial - rec.capital_index_initial
-            if (rec.loan_application_ids.with_guarantor == 'loan_guarantor' or rec.loan_application_ids.with_guarantor == 'no_loan_guarantor') and not rec.state == 'amortization':
-                rec.res_social = rec.capital_initial * round((contingency_found / 100), 4)
-            if rec.loan_application_ids.with_guarantor == 'mortgage':
-                rec.res_mortgage = rec.capital_initial * round((mortgage_loan / 100), 4)
-            if rec.loan_application_ids.with_guarantor == 'mortgage_especial':
-                rec.res_mortgage = rec.capital_initial * round((monthly_interest_mortgage_especial / 100), 4)
+            if rec.state not in special_states:
+                if -1.0 <= rec.balance_capital <= 1.0:
+                    if guarantor_type in ('loan_guarantor', 'no_loan_guarantor'):
+                        rec.capital_index_initial = round(rec.mount - rec.interest + rec.balance_capital, 2)
+                    elif guarantor_type in ('mortgage', 'mortgage_especial'):
+                        rec.capital_index_initial = round(rec.mount - rec.interest_mortgage + rec.balance_capital, 2)
+                    rec.balance_capital = rec.capital_initial - rec.capital_index_initial
+                if guarantor_type in ('loan_guarantor', 'no_loan_guarantor'):
+                    rec.res_social = rec.capital_initial * round((contingency_found / 100), 4)
+                elif guarantor_type == 'mortgage':
+                    rec.res_mortgage = rec.capital_initial * round((mortgage_loan / 100), 4)
+                elif guarantor_type == 'mortgage_especial':
+                    rec.res_mortgage = rec.capital_initial * round((monthly_interest_mortgage_especial / 100), 4)
 
-            rec.amount_total = round(rec.mount, 2) + round(rec.percentage_amount_min_def, 2) + round(
-                rec.interest_month_surpluy,
-                2) if not rec.state == 'amortization' else rec.capital_index_initial + rec.interest_month_surpluy
+            rec.amount_total = (
+                round(rec.mount, 2) + round(rec.percentage_amount_min_def, 2) + round(rec.interest_month_surpluy, 2)
+                if rec.state not in special_states
+                else rec.capital_index_initial + rec.interest_month_surpluy
+            )
             rec._change_amount_total_bs()
             rec.action_change_dollar()
 
@@ -358,6 +359,20 @@ class LoanPayment(models.Model):
                 record.write({'state': 'ministry_defense'})
 
     def draft_massive(self):
+        if not self.env.su and not self.env.user.has_group('rod_cooperativa.group_rod_cooperativa_administrator'):
+            raise AccessError(_("Solo el rol Administrador puede pasar pagos a Borrador de forma masiva."))
+        posted_payments = self.filtered(lambda r: r.account_move_id and r.account_move_id.state == 'posted')
+        if posted_payments:
+            details = ', '.join(
+                f"{p.name or p.id} ({p.account_move_id.name or p.account_move_id.id})"
+                for p in posted_payments[:5]
+            )
+            if len(posted_payments) > 5:
+                details += f" y {len(posted_payments) - 5} más"
+            raise ValidationError(_(
+                "No se pueden pasar a Borrador pagos con asiento contable publicado: %s. "
+                "Primero debe cancelar o pasar a borrador el asiento en Contabilidad."
+            ) % details)
         for record in self:
             record.write({'state': 'draft'})
 
@@ -385,84 +400,160 @@ class LoanPayment(models.Model):
                 record.amount_returned_coa = 0
 
     def create_account_move(self):
+        if not self.env.su and not (
+            self.env.user.has_group('rod_cooperativa.group_rod_cooperativa_operator')
+            or self.env.user.has_group('rod_cooperativa.group_rod_cooperativa_administrator')
+        ):
+            raise AccessError(_(
+                "Solo los roles Operador o Administrador pueden generar asientos contables de pagos."
+            ))
+
+        last_move = False
         for rec in self:
-            if rec.account_move_id:
+            if rec.account_move_id and rec.account_move_id.state != 'cancel':
+                last_move = rec.account_move_id
                 continue
-            amount = 0.0
-            move_line = []
-            journal_id = rec.loan_application_ids.journal_income_id.id if rec.loan_application_ids.journal_income_id else rec.journal_id.id
+            if rec.state not in ('transfer', 'amortization'):
+                raise ValidationError(_(
+                    "Solo se puede generar el asiento contable para pagos en estado 'Transferencia bancaria' o 'Amortización'."
+                ))
+            if not rec.date_payment:
+                raise ValidationError(_("Debe registrar la Fecha de pago antes de generar el asiento contable."))
+
+            amount_payment_bs = round(rec.amount_payment or 0.0, 2)
+            if amount_payment_bs <= 0:
+                raise ValidationError(_("El Monto a pagar debe ser mayor a 0 antes de generar el asiento contable."))
+
+            journal_id = rec.journal_id.id if rec.journal_id else rec.loan_application_ids.journal_income_id.id
             if not journal_id:
                 raise ValidationError(_("Debe seleccionar un Diario de Ingreso antes de generar el asiento."))
 
-            if rec.state == 'transfer' or rec.state == 'amortization':
-                income_account_id = rec.account_income_id.id if rec.account_income_id else rec.loan_application_ids.account_income.id
-                if rec.amount_payment:
-                    if not income_account_id:
-                        raise ValidationError(_("Debe seleccionar una Cuenta de Ingreso antes de generar el asiento."))
-                    move_line.append((0, 0, {
-                        'account_id': income_account_id,
-                        'debit': rec.amount_payment,
-                        'credit': 0,
-                        'partner_id': rec.loan_application_ids.partner_id.id,
-                        'amount_currency': 0
-                    }))
-                if rec.amount_capital_index_bs:
-                    move_line.append((0, 0, {
-                        'account_id': rec.account_capital_index_id.id if rec.account_capital_index_id else rec.loan_application_ids.account_capital_index_id.id,
-                        'debit': 0, 'credit': rec.amount_capital_index_bs,
-                        'partner_id': rec.loan_application_ids.partner_id.id,
-                        'amount_currency': 0
-                    }))
-                    amount += rec.amount_capital_index_bs
-                if rec.amount_interest_bs:
-                    move_line.append((0, 0, {
-                        'account_id': rec.account_interest_base.id if rec.account_interest_base else rec.loan_application_ids.account_interest_base.id,
-                        'debit': 0, 'credit': rec.amount_interest_bs,
-                        'partner_id': rec.loan_application_ids.partner_id.id,
-                        'amount_currency': 0
-                    }))
-                    amount += rec.amount_interest_bs
-                if rec.amount_res_social_bs:
-                    move_line.append((0, 0, {
-                        'account_id': rec.account_res_social.id if rec.account_res_social else rec.loan_application_ids.account_interest_surplus.id,
-                        'debit': 0, 'credit': rec.amount_res_social_bs,
-                        'partner_id': rec.loan_application_ids.partner_id.id,
-                        'amount_currency': 0
-                    }))
-                    amount += rec.amount_res_social_bs
-                if rec.amount_percentage_mindef_bs:
-                    move_line.append((0, 0, {
-                        'account_id': rec.account_percentage_mindef.id if rec.account_percentage_mindef else rec.loan_application_ids.account_percentage_mindef.id,
-                        'debit': 0, 'credit': rec.amount_percentage_mindef_bs,
-                        'partner_id': rec.loan_application_ids.partner_id.id,
-                        'amount_currency': 0
-                    }))
-                    amount += rec.amount_percentage_mindef_bs
-                if rec.amount_overage_days_bs:
-                    move_line.append((0, 0, {
-                        'account_id': rec.account_overage_days.id if rec.account_overage_days else rec.loan_application_ids.account_surpluy_days.id,
-                        'debit': 0, 'credit': rec.amount_overage_days_bs,
-                        'partner_id': rec.loan_application_ids.partner_id.id,
-                        'amount_currency': 0
-                    }))
-                    amount += rec.amount_overage_days_bs
-                if rec.amount_overage:
-                    move_line.append((0, 0, {
-                        'account_id': rec.account_overage_amount.id if rec.account_overage_amount else rec.loan_application_ids.account_surpluy_days.id,
-                        'debit': 0, 'credit': rec.amount_overage,
-                        'partner_id': rec.loan_application_ids.partner_id.id,
-                        'amount_currency': 0
-                    }))
-                    amount += rec.amount_overage
-            if rec.amount_payment >= amount:
-                validate = round(rec.amount_payment - amount, 2) if round(rec.amount_payment - amount, 2) > 0 else 0
-                if validate:
-                    move_line.append((0, 0, {
-                        'account_id': rec.account_overage_amount.id if rec.account_overage_amount else rec.loan_application_ids.account_surpluy_days.id,
-                        'debit': 0, 'credit': validate,
-                        'partner_id': rec.loan_application_ids.partner_id.id,
-                        'amount_currency': 0
-                    }))
+            # Si aún no se poblaron los rubros contables en Bs (p.ej. ejecutado desde vista lista), inicializarlos automáticamente
+            if not any([
+                rec.amount_capital_index_bs,
+                rec.amount_interest_bs,
+                rec.amount_res_social_bs,
+                rec.amount_percentage_mindef_bs,
+                rec.amount_overage_days_bs,
+            ]):
+                rec._onchange_account_income_id()
+                rec._onchange_values_amount()
+
+            amount = 0.0
+            move_line = []
+            income_account_id = rec.account_income_id.id if rec.account_income_id else rec.loan_application_ids.account_income.id
+            if not income_account_id:
+                raise ValidationError(_("Debe seleccionar una Cuenta de Ingreso antes de generar el asiento."))
+            move_line.append((0, 0, {
+                'account_id': income_account_id,
+                'debit': amount_payment_bs,
+                'credit': 0,
+                'partner_id': rec.loan_application_ids.partner_id.id,
+                'amount_currency': 0
+            }))
+
+            cap_bs = round(rec.amount_capital_index_bs or 0.0, 2)
+            int_bs = round(rec.amount_interest_bs or 0.0, 2)
+            res_bs = round(rec.amount_res_social_bs or 0.0, 2)
+            mindef_bs = round(rec.amount_percentage_mindef_bs or 0.0, 2)
+            days_bs = round(rec.amount_overage_days_bs or 0.0, 2)
+            overage_bs = round(rec.amount_overage or 0.0, 2)
+
+            if cap_bs < 0 or int_bs < 0 or res_bs < 0 or mindef_bs < 0 or days_bs < 0 or overage_bs < 0:
+                raise ValidationError(_("Los montos de los rubros contables del pago no pueden ser negativos."))
+
+            if cap_bs > 0:
+                capital_account_id = rec.account_capital_index_id.id if rec.account_capital_index_id else rec.loan_application_ids.account_capital_index_id.id
+                if not capital_account_id:
+                    raise ValidationError(_("Debe seleccionar una Cuenta de Capital antes de generar el asiento."))
+                move_line.append((0, 0, {
+                    'account_id': capital_account_id,
+                    'debit': 0, 'credit': cap_bs,
+                    'partner_id': rec.loan_application_ids.partner_id.id,
+                    'amount_currency': 0
+                }))
+                amount = round(amount + cap_bs, 2)
+            if int_bs > 0:
+                interest_account_id = rec.account_interest_base.id if rec.account_interest_base else rec.loan_application_ids.account_interest_base.id
+                if not interest_account_id:
+                    raise ValidationError(_("Debe seleccionar una Cuenta de Interés antes de generar el asiento."))
+                move_line.append((0, 0, {
+                    'account_id': interest_account_id,
+                    'debit': 0, 'credit': int_bs,
+                    'partner_id': rec.loan_application_ids.partner_id.id,
+                    'amount_currency': 0
+                }))
+                amount = round(amount + int_bs, 2)
+            if res_bs > 0:
+                res_social_account_id = rec.account_res_social.id if rec.account_res_social else rec.loan_application_ids.account_interest_surplus.id
+                if not res_social_account_id:
+                    raise ValidationError(_("Debe seleccionar una Cuenta de Fondo por Contingencia antes de generar el asiento."))
+                move_line.append((0, 0, {
+                    'account_id': res_social_account_id,
+                    'debit': 0, 'credit': res_bs,
+                    'partner_id': rec.loan_application_ids.partner_id.id,
+                    'amount_currency': 0
+                }))
+                amount = round(amount + res_bs, 2)
+            if mindef_bs > 0:
+                mindef_account_id = rec.account_percentage_mindef.id if rec.account_percentage_mindef else rec.loan_application_ids.account_percentage_mindef.id
+                if not mindef_account_id:
+                    raise ValidationError(_("Debe seleccionar una Cuenta de Porcentaje Min. Defensa antes de generar el asiento."))
+                move_line.append((0, 0, {
+                    'account_id': mindef_account_id,
+                    'debit': 0, 'credit': mindef_bs,
+                    'partner_id': rec.loan_application_ids.partner_id.id,
+                    'amount_currency': 0
+                }))
+                amount = round(amount + mindef_bs, 2)
+            if days_bs > 0:
+                overage_days_account_id = rec.account_overage_days.id if rec.account_overage_days else rec.loan_application_ids.account_surpluy_days.id
+                if not overage_days_account_id:
+                    raise ValidationError(_("Debe seleccionar una Cuenta de Días Excedentes antes de generar el asiento."))
+                move_line.append((0, 0, {
+                    'account_id': overage_days_account_id,
+                    'debit': 0, 'credit': days_bs,
+                    'partner_id': rec.loan_application_ids.partner_id.id,
+                    'amount_currency': 0
+                }))
+                amount = round(amount + days_bs, 2)
+            if overage_bs > 0:
+                overage_account_id = rec.account_overage_amount.id if rec.account_overage_amount else rec.loan_application_ids.account_surpluy_days.id
+                if not overage_account_id:
+                    raise ValidationError(_("Debe seleccionar una Cuenta de Monto Excedente antes de generar el asiento."))
+                move_line.append((0, 0, {
+                    'account_id': overage_account_id,
+                    'debit': 0, 'credit': overage_bs,
+                    'partner_id': rec.loan_application_ids.partner_id.id,
+                    'amount_currency': 0
+                }))
+                amount = round(amount + overage_bs, 2)
+
+            diff = round(amount_payment_bs - amount, 2)
+            if diff > 0:
+                overage_account_id = rec.account_overage_amount.id if rec.account_overage_amount else rec.loan_application_ids.account_surpluy_days.id
+                if not overage_account_id:
+                    raise ValidationError(_("Debe seleccionar una Cuenta de Monto Excedente antes de generar el asiento."))
+                move_line.append((0, 0, {
+                    'account_id': overage_account_id,
+                    'debit': 0, 'credit': diff,
+                    'partner_id': rec.loan_application_ids.partner_id.id,
+                    'amount_currency': 0
+                }))
+                amount = round(amount + diff, 2)
+            elif diff < 0:
+                raise ValidationError(_(
+                    "El monto pagado (%.2f Bs.) es menor a la suma de los rubros contables (%.2f Bs., diferencia: %.2f Bs.). "
+                    "Verifique los importes del pago antes de generar el asiento."
+                ) % (amount_payment_bs, amount, diff))
+
+            total_debit = round(sum(line[2]['debit'] for line in move_line), 2)
+            total_credit = round(sum(line[2]['credit'] for line in move_line), 2)
+            if total_debit <= 0 or total_debit != total_credit:
+                raise ValidationError(_(
+                    "El asiento de ingreso no cuadra (Debe: %.2f Bs. / Haber: %.2f Bs.)."
+                ) % (total_debit, total_credit))
+
             move_vals = {
                 "date": rec.date_payment,
                 "journal_id": journal_id,
@@ -473,6 +564,18 @@ class LoanPayment(models.Model):
             account_move_id = rec.env['account.move'].create(move_vals)
             rec.account_move_id = account_move_id.id
             account_move_id.loan_payment_id = rec.id
+            last_move = account_move_id
+
+        if len(self) == 1 and last_move:
+            return {
+                'name': _('Asiento de Ingreso de Préstamo'),
+                'type': 'ir.actions.act_window',
+                'res_model': 'account.move',
+                'view_mode': 'form',
+                'res_id': last_move.id,
+                'views': [(False, 'form')],
+                'target': 'current',
+            }
 
     @api.onchange('account_income_id')
     def _onchange_account_income_id(self):
@@ -633,6 +736,41 @@ class LoanPayment(models.Model):
         return rec
 
     def write(self, vals):
+        protected_fields = {
+            'state',
+            'date_payment',
+            'amount_payment',
+            'amount_total',
+            'amount_total_bs',
+            'amount_returned_coa',
+            'capital_initial',
+            'capital_index_initial',
+            'mount',
+            'interest_month_surpluy',
+            'percentage_amount_min_def',
+            'amount_income',
+            'amount_capital_index',
+            'amount_interest',
+            'amount_res_social',
+            'amount_percentage_mindef',
+            'amount_overage_days',
+            'amount_overage',
+        }
+        if not self.env.su and protected_fields.intersection(vals.keys()):
+            posted_payments = self.filtered(lambda r: r.account_move_id and r.account_move_id.state == 'posted')
+            if posted_payments:
+                details = ', '.join(
+                    f"{p.name or p.id} ({p.account_move_id.name or p.account_move_id.id})"
+                    for p in posted_payments[:5]
+                )
+                if len(posted_payments) > 5:
+                    details += f" y {len(posted_payments) - 5} más"
+                raise ValidationError(_(
+                    "No se puede modificar el estado, la fecha de pago ni los montos de cuotas "
+                    "con asiento contable publicado: %s. Primero debe cancelar o pasar a borrador "
+                    "el asiento en Contabilidad."
+                ) % details)
+
         # Estados previos para detectar transición
         prev = {r.id: (r.state, r.mora_applied) for r in self}
         res = super().write(vals)
@@ -650,6 +788,21 @@ class LoanPayment(models.Model):
                     rec._unapply_mora_if_any()
         return res
 
+    def unlink(self):
+        non_draft = self.filtered(lambda r: r.state != 'draft')
+        if non_draft:
+            state_labels = dict(self._fields['state'].selection)
+            details = ', '.join(
+                f"{p.name or p.id} ({state_labels.get(p.state, p.state)})"
+                for p in non_draft[:5]
+            )
+            if len(non_draft) > 5:
+                details += f" y {len(non_draft) - 5} más"
+            raise ValidationError(_(
+                "No se pueden eliminar pagos que no estén en estado Borrador: %s."
+            ) % details)
+        return super().unlink()
+
     def scheduled_mora(self):
         for record in self:
             if record.state == 'draft':
@@ -660,13 +813,55 @@ class LoanPayment(models.Model):
                     )
                 record.write({'state': 'scheduled_mora'})
 
+    def _check_admin_role(self, action_label=None):
+        if self.env.su:
+            return
+        if not self.env.user.has_group('rod_cooperativa.group_rod_cooperativa_administrator'):
+            raise AccessError(_(
+                "Solo el rol Administrador puede ejecutar '%s'."
+            ) % (action_label or _("esta acción de mantenimiento")))
+
     def update_amount_total_original(self):
-        for rec in self:
+        self._check_admin_role(_("Actualizar monto original"))
+        ctx = dict(self.env.context, mail_notrack=True, tracking_disable=True)
+        # No sobrescribir cuotas con mora ya aplicada para no perder el monto base original
+        targets = self.with_context(ctx).filtered(lambda r: not r.mora_applied)
+        for rec in targets:
             rec.amount_total_original = rec.amount_total
+        return {
+            'type': 'ir.actions.client',
+            'tag': 'display_notification',
+            'params': {
+                'title': _("Monto original actualizado"),
+                'message': _("Se actualizaron %s cuota(s) (omitiendo cuotas con mora aplicada).") % len(targets),
+                'sticky': False,
+                'type': 'success',
+            }
+        }
+
+    def action_update_exchange_rate(self):
+        """Acción de servidor para recalcular equivalencias en Bs en lote (solo Administrador)."""
+        self._check_admin_role(_("Cambiar tipo de cambio"))
+        ctx = dict(self.env.context, mail_notrack=True, tracking_disable=True)
+        records = self.with_context(ctx)
+        records.action_change_dollar()
+        return {
+            'type': 'ir.actions.client',
+            'tag': 'display_notification',
+            'params': {
+                'title': _("Tipo de cambio actualizado"),
+                'message': _("Se actualizaron %s cuota(s).") % len(records),
+                'sticky': False,
+                'type': 'success',
+            }
+        }
 
     def action_change_dollar(self):
+        usd_currency = self.env['res.currency'].search([('name', '=', 'USD')], limit=1)
+        usd_rate_round = round(usd_currency.inverse_rate, 2) if usd_currency and usd_currency.inverse_rate else 6.96
         for rec in self:
-            rate_round = rec._get_exchange_rate(rounded=True)
+            mode = rec.loan_currency_mode or rec.loan_application_ids.loan_currency_mode
+            rate_round = 1.0 if mode == 'bob' else usd_rate_round
             rec.capital_index_initial_bolivianos = round(rec.capital_index_initial * rate_round, 2)
             rec.capital_initial_bs = round(rec.capital_initial * rate_round, 2)
             rec.mount_bs = round(rec.mount * rate_round, 2)

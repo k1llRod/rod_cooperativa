@@ -1,5 +1,5 @@
 from odoo import api, fields, models, tools, _
-from odoo.exceptions import UserError, ValidationError
+from odoo.exceptions import AccessError, UserError, ValidationError
 
 
 class FinalizedLoan(models.Model):
@@ -76,7 +76,17 @@ class FinalizedLoan(models.Model):
         self.state = 'draft'
 
     def action_confirm(self):
+        settlement_states = (
+            'debt_settlement_mindef',
+            'debt_settlement_deposit',
+            'debt_settlement_contributions',
+        )
         for record in self:
+            if not record.state_payment or record.state_payment == 'draft':
+                raise ValidationError(_(
+                    "Debe seleccionar un Estado de Liquidación válido antes de confirmar."
+                ))
+
             draft_payments = record.loan_application_id.loan_payment_ids.filtered(
                 lambda x: x.state == 'draft'
             )
@@ -84,21 +94,38 @@ class FinalizedLoan(models.Model):
                 draft_payments.unlink()
 
             record.state = 'confirmed'
-            payment = record.loan_application_id.loan_payment_ids.create(
-                {
-                    'loan_application_ids': record.loan_application_id.id,
-                    'name': 'LIQUID 1',
-                    'date': record.date_finalize,
-                    'date_payment': record.date_finalize,
-                    'amount_payment': record.total_payment_bolivianos,
-                    'capital_initial': record.balance_capital_dollar,
-                    'capital_index_initial': record.balance_capital_dollar,
-                    'interest_month_surpluy': record.balance_total_interest_month,
-                    'amount_total': record.total_payment,
-                    'state': record.state_payment,
-                }
+            existing_liquid = record.loan_application_id.loan_payment_ids.filtered(
+                lambda x: x.state in settlement_states
             )
-            if payment and record.journal_id and not record.accounting_finalized_loan_id:
+            if existing_liquid:
+                payment = existing_liquid[0]
+            else:
+                payment = record.loan_application_id.loan_payment_ids.create(
+                    {
+                        'loan_application_ids': record.loan_application_id.id,
+                        'name': 'LIQUID 1',
+                        'date': record.date_finalize,
+                        'date_payment': record.date_finalize,
+                        'amount_payment': record.total_payment_bolivianos,
+                        'capital_initial': record.balance_capital_dollar,
+                        'capital_index_initial': record.balance_capital_dollar,
+                        'interest_month_surpluy': record.balance_total_interest_month,
+                        'amount_total': record.total_payment,
+                        'state': record.state_payment,
+                    }
+                )
+            has_active_move = (
+                record.accounting_finalized_loan_id
+                and record.accounting_finalized_loan_id.state != 'cancel'
+            )
+            if payment and record.journal_id and not has_active_move:
+                if not self.env.su and not (
+                    self.env.user.has_group('rod_cooperativa.group_rod_cooperativa_operator')
+                    or self.env.user.has_group('rod_cooperativa.group_rod_cooperativa_administrator')
+                ):
+                    raise AccessError(_(
+                        "Solo los roles Operador o Administrador pueden generar el asiento contable de liquidación."
+                    ))
                 move_line = []
                 bank_partner_id = False
                 if record.journal_id.bank_id:
@@ -108,48 +135,88 @@ class FinalizedLoan(models.Model):
                     )
                     bank_partner_id = bank_partner.id if bank_partner else False
 
-                data = (0, 0, {
-                    'account_id': record.account_loan_id.id,
-                    'debit': record.amount_account_loan, 'credit': 0,
-                    'partner_id': bank_partner_id,
-                    'amount_currency': 0
-                })
-                if not record.amount_account_loan == 0:
-                    move_line.append(data)
+                debit_loan = round(record.amount_account_loan or 0.0, 2)
+                credit_amort = round(record.amount_regular_loan_amortization or 0.0, 2)
+                credit_other = round(record.amount_other_income or 0.0, 2)
 
-                data = (0, 0, {
-                    'account_id': record.account_regular_loan_amortization.id,
-                    'debit': 0, 'credit': record.amount_regular_loan_amortization,
-                    'partner_id': record.loan_application_id.partner_id.id,
-                    'amount_currency': 0
-                })
-                if not record.amount_regular_loan_amortization == 0:
-                    move_line.append(data)
+                if debit_loan < 0 or credit_amort < 0 or credit_other < 0:
+                    raise ValidationError(_("Los montos del asiento de liquidación no pueden ser negativos."))
 
-                data = (0, 0, {
-                    'account_id': record.account_other_income.id,
-                    'debit': 0, 'credit': record.amount_other_income,
-                    'partner_id': record.loan_application_id.partner_id.id,
-                    'amount_currency': 0
-                })
-                if not record.amount_other_income == 0:
-                    move_line.append(data)
+                if debit_loan > 0:
+                    if not record.account_loan_id:
+                        raise ValidationError(_("Debe seleccionar la Cuenta de Préstamo antes de confirmar."))
+                    move_line.append((0, 0, {
+                        'account_id': record.account_loan_id.id,
+                        'debit': debit_loan, 'credit': 0,
+                        'partner_id': bank_partner_id,
+                        'amount_currency': 0
+                    }))
 
-                move_vals = {
-                    'journal_id': record.journal_id.id,
-                    'date': record.date_finalize,
-                    'ref': "LIQUIDACION DE PRESTAMO DEL SOCIO " + (record.loan_application_id.partner_id.name or ''),
-                    'state': 'draft',
-                    'line_ids': move_line
-                }
-                move = self.env['account.move'].create(move_vals)
-                record.accounting_finalized_loan_id = move.id
-                move.finalized_loan_id = record.id
+                if credit_amort > 0:
+                    if not record.account_regular_loan_amortization:
+                        raise ValidationError(_("Debe seleccionar la Cuenta de Amortización antes de confirmar."))
+                    move_line.append((0, 0, {
+                        'account_id': record.account_regular_loan_amortization.id,
+                        'debit': 0, 'credit': credit_amort,
+                        'partner_id': record.loan_application_id.partner_id.id,
+                        'amount_currency': 0
+                    }))
+
+                if credit_other > 0:
+                    if not record.account_other_income:
+                        raise ValidationError(_("Debe seleccionar la Cuenta de Otros Ingresos antes de confirmar."))
+                    move_line.append((0, 0, {
+                        'account_id': record.account_other_income.id,
+                        'debit': 0, 'credit': credit_other,
+                        'partner_id': record.loan_application_id.partner_id.id,
+                        'amount_currency': 0
+                    }))
+
+                if move_line:
+                    total_debit = round(sum(line[2]['debit'] for line in move_line), 2)
+                    total_credit = round(sum(line[2]['credit'] for line in move_line), 2)
+                    if total_debit != total_credit:
+                        raise ValidationError(_(
+                            "El asiento de liquidación no cuadra (Debe: %.2f Bs. / Haber: %.2f Bs.). "
+                            "Verifique los montos antes de confirmar."
+                        ) % (total_debit, total_credit))
+                    move_vals = {
+                        'journal_id': record.journal_id.id,
+                        'date': record.date_finalize,
+                        'ref': "LIQUIDACION DE PRESTAMO DEL SOCIO " + (record.loan_application_id.partner_id.name or ''),
+                        'state': 'draft',
+                        'line_ids': move_line
+                    }
+                    move = self.env['account.move'].create(move_vals)
+                    record.accounting_finalized_loan_id = move.id
+                    move.finalized_loan_id = record.id
 
     @api.model
     def create(self, vals):
         vals['name'] = self.env['ir.sequence'].next_by_code('finalized.loan')
-        return super(FinalizedLoan, self).create(vals)
+        loan_id = vals.get('loan_application_id')
+        if loan_id:
+            loan = self.env['loan.application'].browse(loan_id)
+            config = self.env['loan.accounting.config'].get_config_for_type(
+                loan.with_guarantor,
+                company_id=loan.company_id.id,
+            )
+            if config:
+                for field_name, default_val in config.get_finalized_accounting_vals().items():
+                    if default_val and not vals.get(field_name):
+                        vals[field_name] = default_val
+        res = super(FinalizedLoan, self).create(vals)
+        if res.account_loan_id and not any([
+            res.amount_account_loan,
+            res.amount_regular_loan_amortization,
+            res.amount_other_income,
+        ]):
+            res.write({
+                'amount_account_loan': round(res.total_payment_bolivianos or 0.0, 2),
+                'amount_regular_loan_amortization': round(res.balance_capital_bolivianos or 0.0, 2),
+                'amount_other_income': round(res.balance_total_interest_month_bolivianos or 0.0, 2),
+            })
+        return res
 
     def open_finalized_loan(self):
         return {

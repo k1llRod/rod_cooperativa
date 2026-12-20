@@ -1,0 +1,99 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <data>
+        <record id="view_loan_accounting_config_tree" model="ir.ui.view">
+            <field name="name">loan.accounting.config.tree</field>
+            <field name="model">loan.accounting.config</field>
+            <field name="arch" type="xml">
+                <tree string="Configuración contable por tipo de préstamo">
+                    <field name="with_guarantor"/>
+                    <field name="journal_id"/>
+                    <field name="account_loan_id"/>
+                    <field name="account_egreso_id"/>
+                    <field name="journal_income_id"/>
+                    <field name="account_income"/>
+                    <field name="account_capital_index_id"/>
+                    <field name="account_interest_base"/>
+                    <field name="company_id" groups="base.group_multi_company"/>
+                </tree>
+            </field>
+        </record>
+
+        <record id="view_loan_accounting_config_form" model="ir.ui.view">
+            <field name="name">loan.accounting.config.form</field>
+            <field name="model">loan.accounting.config</field>
+            <field name="arch" type="xml">
+                <form string="Configuración contable por tipo de préstamo">
+                    <sheet>
+                        <group>
+                            <group>
+                                <field name="with_guarantor"/>
+                            </group>
+                            <group>
+                                <field name="company_id" groups="base.group_multi_company"/>
+                                <field name="active"/>
+                            </group>
+                        </group>
+                        <notebook>
+                            <page string="Contabilidad Egresos">
+                                <group>
+                                    <group string="Diario y Cuenta Debe">
+                                        <field name="journal_id" options="{'no_create': True}"/>
+                                        <field name="account_loan_id" options="{'no_create': True}"/>
+                                    </group>
+                                    <group string="Cuentas Haber">
+                                        <field name="account_egreso_id" options="{'no_create': True}"/>
+                                        <field name="account_monto_refinanciamiento" options="{'no_create': True}"/>
+                                        <field name="account_monto_meses_interes" options="{'no_create': True}"/>
+                                    </group>
+                                </group>
+                            </page>
+                            <page string="Contabilidad Ingresos (Cuotas)">
+                                <group>
+                                    <group string="Diario y Cuenta Debe">
+                                        <field name="journal_income_id" options="{'no_create': True}"/>
+                                        <field name="account_income" options="{'no_create': True}"/>
+                                    </group>
+                                    <group string="Cuentas Haber">
+                                        <field name="account_capital_index_id" options="{'no_create': True}"/>
+                                        <field name="account_interest_base" options="{'no_create': True}"/>
+                                        <field name="account_interest_surplus" options="{'no_create': True}"/>
+                                        <field name="account_percentage_mindef" options="{'no_create': True}"/>
+                                        <field name="account_surpluy_days" options="{'no_create': True}"/>
+                                    </group>
+                                </group>
+                            </page>
+                            <page string="Contabilidad Liquidación">
+                                <group>
+                                    <group string="Diario y Cuenta Debe">
+                                        <field name="finalized_journal_id" options="{'no_create': True}"/>
+                                        <field name="finalized_account_loan_id" options="{'no_create': True}"/>
+                                    </group>
+                                    <group string="Cuentas Haber">
+                                        <field name="finalized_account_amortization_id" options="{'no_create': True}"/>
+                                        <field name="finalized_account_other_income_id" options="{'no_create': True}"/>
+                                    </group>
+                                </group>
+                            </page>
+                        </notebook>
+                    </sheet>
+                </form>
+            </field>
+        </record>
+
+        <record id="action_loan_accounting_config" model="ir.actions.act_window">
+            <field name="name">Configuración contable</field>
+            <field name="res_model">loan.accounting.config</field>
+            <field name="view_mode">tree,form</field>
+            <field name="help" type="html">
+                <p class="o_view_nocontent_smiling_face">
+                    Configure los diarios y cuentas contables por defecto para cada tipo de préstamo.
+                </p>
+                <p>
+                    Estos valores se cargan automáticamente en préstamos nuevos, liquidaciones y contabilización masiva,
+                    manteniéndose editables si se requiere cambiar de banco o cuenta.
+                </p>
+            </field>
+        </record>
+    </data>
+</odoo>

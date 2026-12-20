@@ -3,7 +3,7 @@ from odoo import api, fields, models, tools, _
 from odoo.tools import sql
 
 from datetime import datetime, timedelta, date
-from odoo.exceptions import UserError, ValidationError
+from odoo.exceptions import AccessError, UserError, ValidationError
 from dateutil.relativedelta import relativedelta
 from collections import OrderedDict
 from docutils.parsers.rst.directives import percentage
@@ -86,10 +86,9 @@ class LoanApplication(models.Model):
     index_loan_bs = fields.Monetary(string='Indice de prestamo (Bs)', currency_field='currency_id')
     fixed_fee = fields.Float(string='Cuota fija ($)', compute='_compute_index_loan_fixed_fee', currency_field='currency_id_dollar')
     fixed_fee_bs = fields.Float(string='Cuota fija (Bs)', compute='_compute_index_loan_fixed_fee_bs', currency_field='currency_id')
-    total_fixed_fee = fields.Monetary(string='Total cuota fija', compute='_compute_index_loan_fixed_fee', store=True, currency_field='currency_id_dollar')
-    date_application = fields.Date(string='Fecha de solicitud', default=fields.Date.context_today)
+    total_fixed_fee = fields.Monetary(string='Total cuota fija', compute='_compute_total_fixed_fee', store=True, currency_field='currency_id_dollar')
     total_fixed_fee_bs = fields.Monetary(string='Total cuota fija Bs', compute='_compute_index_loan_fixed_fee_bs', currency_field='currency_id')
-    date_application = fields.Date(string='Fecha de solicitud', default=fields.Date.today())
+    date_application = fields.Date(string='Fecha de solicitud', default=fields.Date.context_today)
     date_approval = fields.Date(string='Fecha de aprobacion')
     with_guarantor = fields.Selection(string='Tipo de prestamo regular',
                                       selection=[('loan_guarantor', 'Prestamo regular con garantes'),
@@ -161,6 +160,43 @@ class LoanApplication(models.Model):
 
     finalized_loan_id = fields.One2many('finalized.loan', 'loan_application_id', string='Prestamos finalizados')
 
+    def _is_only_loan_user(self):
+        """Retorna True si el usuario solo tiene rol Usuario (no Operador ni Administrador)."""
+        if self.env.su:
+            return False
+        user = self.env.user
+        return (
+            user.has_group('rod_cooperativa.group_rod_cooperativa_user')
+            and not user.has_group('rod_cooperativa.group_rod_cooperativa_operator')
+            and not user.has_group('rod_cooperativa.group_rod_cooperativa_administrator')
+        )
+
+    def _check_not_only_loan_user(self, message=None):
+        if self._is_only_loan_user():
+            raise AccessError(message or _(
+                "No tiene permisos para cambiar el estado o generar el plan de pagos de un préstamo."
+            ))
+
+    def _check_accounting_role(self):
+        if self.env.su:
+            return
+        user = self.env.user
+        if not (
+            user.has_group('rod_cooperativa.group_rod_cooperativa_operator')
+            or user.has_group('rod_cooperativa.group_rod_cooperativa_administrator')
+        ):
+            raise AccessError(_(
+                "Solo los roles Operador o Administrador pueden generar asientos contables de préstamos."
+            ))
+
+    def _check_admin_role(self, action_label=None):
+        if self.env.su:
+            return
+        if not self.env.user.has_group('rod_cooperativa.group_rod_cooperativa_administrator'):
+            raise AccessError(_(
+                "Solo el rol Administrador puede ejecutar '%s'."
+            ) % (action_label or _("esta acción de mantenimiento")))
+
     def _auto_init(self):
         if sql.table_exists(self.env.cr, self._table) and not sql.column_exists(
             self.env.cr, self._table, 'loan_currency_mode'
@@ -219,7 +255,7 @@ class LoanApplication(models.Model):
                 rec.pending_payment = 0
                 rec.alert_pending_payment = False
 
-    @api.onchange('date_approval', 'amount_loan', 'amount_loan_dollars', 'months_quantity', 'with_guarantor')
+    @api.onchange('date_approval', 'amount_loan', 'amount_loan_dollars', 'months_quantity', 'with_guarantor', 'loan_currency_mode')
     def _compute_surplus_days(self):
         for record in self:
             if record.date_approval and record.months_quantity and record.months_quantity > 0:
@@ -268,14 +304,18 @@ class LoanApplication(models.Model):
     def _default_contingency_fund(self):
         return float(self.env['ir.config_parameter'].sudo().get_param('rod_cooperativa.contingency_fund'))
 
-    @api.onchange('months_quantity', 'with_guarantor', 'amount_loan', 'amount_loan_dollars')
+    @api.depends(
+        'months_quantity', 'with_guarantor', 'amount_loan', 'amount_loan_dollars',
+        'loan_currency_mode', 'monthly_interest', 'contingency_fund',
+        'monthly_interest_mortgage', 'mortgage_loan',
+        'monthly_interest_mortgage_especial', 'mortgage_especial_loan',
+    )
     def _compute_index_loan_fixed_fee(self):
         for rec in self:
             try:
                 if not rec.months_quantity or rec.months_quantity <= 0:
                     rec.index_loan = 0.0
                     rec.fixed_fee = 0.0
-                    rec.total_fixed_fee = 0.0
                     continue
 
                 # CASO 1: Préstamos Regulares (Con o sin garantes)
@@ -294,17 +334,35 @@ class LoanApplication(models.Model):
                 # Cálculos globales comunes para todas las opciones
                 amount_base = rec.amount_loan if rec.loan_currency_mode == 'bob' else rec.amount_loan_dollars
                 rec.fixed_fee = amount_base * rec.index_loan
-                fixed_fee_bs = rec.fixed_fee * rec._get_exchange_rate()
-                rec.pay_slip_balance = fixed_fee_bs * (100.0 / 40.0)
+            except Exception:
+                rec.index_loan = 0.0
+                rec.fixed_fee = 0.0
+
+    @api.depends(
+        'months_quantity', 'with_guarantor', 'amount_loan', 'amount_loan_dollars',
+        'loan_currency_mode', 'interest_month_surpluy', 'amount_min_def', 'fixed_fee',
+    )
+    def _compute_total_fixed_fee(self):
+        for rec in self:
+            try:
+                if not rec.months_quantity or rec.months_quantity <= 0:
+                    rec.total_fixed_fee = 0.0
+                    continue
                 rec.total_fixed_fee = (
                     round(rec.fixed_fee, 2)
                     + round(rec.interest_month_surpluy, 2)
                     + round((rec.amount_min_def * rec.fixed_fee), 2)
                 )
             except Exception:
-                rec.index_loan = 0.0
-                rec.fixed_fee = 0.0
                 rec.total_fixed_fee = 0.0
+
+    @api.onchange('months_quantity', 'with_guarantor', 'amount_loan', 'amount_loan_dollars', 'loan_currency_mode', 'interest_month_surpluy')
+    def _onchange_index_loan_fixed_fee(self):
+        for rec in self:
+            rec._compute_index_loan_fixed_fee()
+            fixed_fee_bs = rec.fixed_fee * rec._get_exchange_rate()
+            rec.pay_slip_balance = fixed_fee_bs * (100.0 / 40.0)
+            rec._compute_total_fixed_fee()
 
     def button_value_dolar(self):
         for rec in self:
@@ -355,12 +413,12 @@ class LoanApplication(models.Model):
     interest_day_rest_bs = fields.Float(string='Interes dias restantes Bs.', digits=(6, 2))
 
     ending_date_period = fields.Date(string='Fecha de finalizacion', compute='_compute_ending_date_period', store=True)
-    last_payment_id = fields.Many2one('loan.payment', string='Ultimo pago', compute='_compute_ending_date_period')
-    state_last_payment = fields.Char(string='Estado ultimo pago', compute='_compute_ending_date_period')
-    last_capital_index_initial = fields.Monetary(string='Ultimo saldo capital', compute='_compute_ending_date_period')
-    last_capital_index_initial_bolivianos = fields.Monetary(string='Ultimo saldo capital Bs.', compute='_compute_ending_date_period')
-    last_interest_month_surpluy = fields.Float(string='Ultimo interes mensual', compute='_compute_ending_date_period')
-    last_interest_month_surpluy_bolivianos = fields.Float(string='Ultimo interes mensual Bs.', compute='_compute_ending_date_period')
+    last_payment_id = fields.Many2one('loan.payment', string='Ultimo pago', compute='_compute_last_payment_info')
+    state_last_payment = fields.Char(string='Estado ultimo pago', compute='_compute_last_payment_info')
+    last_capital_index_initial = fields.Monetary(string='Ultimo saldo capital', compute='_compute_last_payment_info')
+    last_capital_index_initial_bolivianos = fields.Monetary(string='Ultimo saldo capital Bs.', compute='_compute_last_payment_info')
+    last_interest_month_surpluy = fields.Float(string='Ultimo interes mensual', compute='_compute_last_payment_info')
+    last_interest_month_surpluy_bolivianos = fields.Float(string='Ultimo interes mensual Bs.', compute='_compute_last_payment_info')
     # @api.onchange('state')
     # def _onchange_state(self):
     #     for rec in self:
@@ -381,6 +439,7 @@ class LoanApplication(models.Model):
             rec.amount_loan = rec.amount_loan_dollars * rec._get_exchange_rate()
 
     def approve_loan(self):
+        self._check_not_only_loan_user(_("No tiene permisos para validar el préstamo ni generar el plan de pagos."))
         commission_obj = self.env['ir.config_parameter'].sudo()
         commission_min_def = float(commission_obj.get_param('rod_cooperativa.commission_min_def', default=0.0))
 
@@ -460,7 +519,7 @@ class LoanApplication(models.Model):
 
     def create_activity(self, activity_type, summary, user_id, note, deadline):
         if activity_type:
-            self.env['mail.activity'].create({
+            self.env['mail.activity'].sudo().create({
                 'activity_type_id': activity_type,  # Tipo de actividad (llamada, correo, etc.)
                 'res_id': self.id,  # ID del registro al que está asociada la actividad
                 'res_model_id': self.env['ir.model']._get(self._name).id,  # Modelo relacionado
@@ -471,6 +530,7 @@ class LoanApplication(models.Model):
             })
 
     def verification_pass(self):
+        self._check_not_only_loan_user(_("No tiene permisos para pasar el préstamo a verificación."))
         for rec in self:
             if rec.with_guarantor == False:
                 raise ValidationError('Falta asignar tipo de prestamo regular')
@@ -483,7 +543,7 @@ class LoanApplication(models.Model):
 
             message = f"Se le asigno el siguiente prestamo para revision: " \
                       f"<a href='{record_url}'>{rec.name}</a>"
-            group = self.env.ref('rod_cooperativa.group_rod_cooperativa_administrator')
+            group = self.env.ref('rod_cooperativa.group_rod_cooperativa_administrator').sudo()
             # group = self.env.ref('rod_cooperativa.group_rod_cooperativa_administrator')
             users = group.users
             self.message_subscribe(partner_ids=users.mapped('partner_id').ids)
@@ -506,16 +566,45 @@ class LoanApplication(models.Model):
             rec.state = 'verificate'
 
     def progress(self):
+        self._check_not_only_loan_user()
         self.state = 'progress'
         # self.date_approval = fields.Date.today()
 
     def return_application(self):
+        self._check_not_only_loan_user()
         self.state = 'init'
+
+    def _apply_accounting_config(self, overwrite=False):
+        """Prellena diarios y cuentas contables desde loan.accounting.config sin afectar históricos."""
+        Config = self.env['loan.accounting.config']
+        for rec in self:
+            if not rec.with_guarantor:
+                continue
+            config = Config.get_config_for_type(rec.with_guarantor, company_id=rec.company_id.id)
+            if not config:
+                continue
+            for field_name, val in config.get_loan_accounting_vals().items():
+                if val and (overwrite or not rec[field_name]):
+                    rec[field_name] = val
 
     @api.model
     def create(self, vals):
+        if self._is_only_loan_user():
+            if vals.get('state') and vals.get('state') != 'init':
+                raise AccessError(_("No tiene permisos para crear un préstamo en un estado distinto de Inicio."))
+            if vals.get('loan_payment_ids'):
+                raise AccessError(_("No tiene permisos para crear el plan de pagos."))
         name = self.env['ir.sequence'].next_by_code('loan.application')
         vals['name'] = name
+        if vals.get('with_guarantor'):
+            config = self.env['loan.accounting.config'].get_config_for_type(
+                vals['with_guarantor'],
+                company_id=vals.get('company_id'),
+            )
+            if config:
+                for field_name, default_val in config.get_loan_accounting_vals().items():
+                    if default_val and not vals.get(field_name):
+                        vals[field_name] = default_val
         if vals.get('loan_currency_mode', 'bob') == 'bob':
             vals.setdefault('value_dolar', 1.0)
             if vals.get('amount_loan') and not vals.get('amount_loan_dollars'):
@@ -530,6 +619,11 @@ class LoanApplication(models.Model):
         return res
 
     def write(self, vals):
+        if self._is_only_loan_user():
+            if 'state' in vals:
+                raise AccessError(_("No tiene permisos para cambiar el estado de una solicitud de préstamo."))
+            if 'loan_payment_ids' in vals:
+                raise AccessError(_("No tiene permisos para crear o modificar el plan de pagos."))
         if vals.get('guarantor', False):
             message = '<ul>'
             for rec in vals.get('guarantor')[0][2]:
@@ -564,39 +658,62 @@ class LoanApplication(models.Model):
                     cat, 'limit_amount_dollars', getattr(cat, 'max_limit_amount_dollars', 0)
                 ) if cat else 0
 
-    @api.depends('fixed_fee','total_fixed_fee')
+    @api.depends('fixed_fee', 'total_fixed_fee', 'interest_month_surpluy', 'amount_min_def', 'loan_currency_mode', 'value_dolar')
     def _compute_index_loan_fixed_fee_bs(self):
         for rec in self:
-            rec.fixed_fee_bs = rec.fixed_fee * rec._get_exchange_rate()
-            rec.total_fixed_fee_bs = rec.total_fixed_fee * rec._get_exchange_rate()
+            rate = rec._get_exchange_rate()
+            rec.fixed_fee_bs = rec.fixed_fee * rate
+            total_fee = rec.total_fixed_fee
+            if not total_fee and rec.fixed_fee:
+                total_fee = (
+                    round(rec.fixed_fee, 2)
+                    + round(rec.interest_month_surpluy, 2)
+                    + round((rec.amount_min_def * rec.fixed_fee), 2)
+                )
+            rec.total_fixed_fee_bs = total_fee * rate
 
     def return_draft(self):
+        self._check_not_only_loan_user()
         self.state = 'init'
 
     @api.onchange('with_guarantor')
     def _onchange_with_guarantor(self):
-        if self.with_guarantor == 'no_loan_guarantor':
-            self.signature_recognition = False
-            self.guarantor_one = False
-            self.guarantor_two = False
+        for rec in self:
+            if rec.with_guarantor == 'no_loan_guarantor':
+                rec.signature_recognition = False
+                rec.guarantor_one = False
+                rec.guarantor_two = False
+            has_active_move = rec.accounting_entry_id and rec.accounting_entry_id.state != 'cancel'
+            if rec.with_guarantor and not has_active_move:
+                rec._apply_accounting_config(overwrite=(rec.state == 'init'))
 
     def refinance(self):
-        id = self.id
+        self._check_not_only_loan_user()
+        self.ensure_one()
+        self._compute_balance_capital()
+        self._compute_balance_capital_bs()
         rate = self._get_exchange_rate()
-        auxiliar = (
-            self.balance_total_interest_month_scheduled_bs
-            if self.balance_total_interest_month_scheduled_bs > 0
-            else self.balance_total_interest_month_bs
-        )
-        auxiliar_balance = (
-            self.balance_capital_scheduled_bs
-            if self.balance_capital_scheduled_bs > 0
-            else self.balance_capital_bs
-        )
-        if self.balance_total_interest_month_auxiliar > 0:
-            auxiliar = round(self.balance_total_interest_month_auxiliar * rate, 2)
+        has_scheduled = bool(self.loan_payment_ids.filtered(lambda p: p.state == 'scheduled'))
+
+        # Saldo real (sin considerar cuotas programadas)
+        capital_rest_bs = round(self.balance_capital_bs or 0.0, 2)
+        interest_rest_bs = round(self.balance_total_interest_month_bs or 0.0, 2)
+
+        # Saldo considerando cuotas programadas (solo si existen cuotas en estado 'scheduled')
+        if has_scheduled:
+            capital_rest_scheduled_bs = round(self.balance_capital_scheduled_bs or 0.0, 2)
+            interest_rest_scheduled_bs = round(self.balance_total_interest_month_scheduled_bs or 0.0, 2)
+        else:
+            capital_rest_scheduled_bs = 0.0
+            interest_rest_scheduled_bs = 0.0
+
+        # Si hay ajuste manual auxiliar, prevalece sobre el saldo calculado y evita que lo pise el programado
         if self.balance_capital_auxiliar > 0:
-            auxiliar_balance = round(self.balance_capital_auxiliar * rate, 2)
+            capital_rest_bs = round(self.balance_capital_auxiliar * rate, 2)
+            capital_rest_scheduled_bs = 0.0
+        if self.balance_total_interest_month_auxiliar > 0:
+            interest_rest_bs = round(self.balance_total_interest_month_auxiliar * rate, 2)
+            interest_rest_scheduled_bs = 0.0
 
         return {
             'name': 'Formulario de refinanciamiento',
@@ -606,12 +723,12 @@ class LoanApplication(models.Model):
             'view_type': 'form',
             'target': 'new',
             'context': {
-                'default_capital_initial': round(self.amount_loan, 2),
-                'default_data_loan_id': id,
-                'default_capital_rest': round(auxiliar_balance, 2),
-                'default_capital_rest_scheduled': round(self.balance_capital_scheduled_bs, 2),
-                'default_interest_days_rest_scheduled': round(self.balance_total_interest_month_scheduled_bs, 2),
-                'default_interest_days_rest': round(auxiliar, 2),
+                'default_capital_initial': round(self.amount_loan or 0.0, 2),
+                'default_data_loan_id': self.id,
+                'default_capital_rest': capital_rest_bs,
+                'default_capital_rest_scheduled': capital_rest_scheduled_bs,
+                'default_interest_days_rest': interest_rest_bs,
+                'default_interest_days_rest_scheduled': interest_rest_scheduled_bs,
                 'default_quantity_month_initial': self.months_quantity,
             },
         }
@@ -653,31 +770,44 @@ class LoanApplication(models.Model):
                 # Capital real (según últimos pagos efectivos)
                 rec.balance_capital = payments[-1].balance_capital
 
-                # Capital considerando programaciones
+                # Capital considerando programaciones (solo si existen cuotas en estado 'scheduled')
                 if scheduled_payments:
                     rec.balance_capital_scheduled = payments_with_scheduled[-1].balance_capital
                 else:
-                    rec.balance_capital_scheduled = 0
+                    rec.balance_capital_scheduled = 0.0
 
                 # Interés pendiente real
-                rec.balance_total_interest_month = (
-                        rec.total_interest_month_surpluy
-                        - sum(payments.mapped('interest_month_surpluy'))
+                rec.balance_total_interest_month = max(
+                    0.0,
+                    rec.total_interest_month_surpluy - sum(payments.mapped('interest_month_surpluy')),
                 )
-                if rec.balance_total_interest_month < 0:
-                    rec.balance_total_interest_month = 0
 
-                # Interés pendiente considerando programaciones
-                rec.balance_total_interest_month_scheduled = (
-                        rec.total_interest_month_surpluy
-                        - sum(payments_with_scheduled.mapped('interest_month_surpluy'))
-                )
+                # Interés pendiente considerando programaciones (solo si existen cuotas en estado 'scheduled')
+                if scheduled_payments:
+                    rec.balance_total_interest_month_scheduled = max(
+                        0.0,
+                        rec.total_interest_month_surpluy - sum(payments_with_scheduled.mapped('interest_month_surpluy')),
+                    )
+                else:
+                    rec.balance_total_interest_month_scheduled = 0.0
             else:
-                # Sin pagos todavía: todo el capital y todo el interés está pendiente
-                rec.balance_capital = rec.amount_loan_dollars
-                rec.balance_capital_scheduled = rec.amount_loan_dollars
+                # Sin pagos efectivos todavía
+                base_capital = (
+                    rec.loan_payment_ids[0].capital_initial
+                    if rec.loan_payment_ids
+                    else rec.amount_loan_dollars
+                )
+                rec.balance_capital = base_capital
                 rec.balance_total_interest_month = rec.total_interest_month_surpluy
-                rec.balance_total_interest_month_scheduled = rec.total_interest_month_surpluy
+                if scheduled_payments:
+                    rec.balance_capital_scheduled = scheduled_payments[-1].balance_capital
+                    rec.balance_total_interest_month_scheduled = max(
+                        0.0,
+                        rec.total_interest_month_surpluy - sum(scheduled_payments.mapped('interest_month_surpluy')),
+                    )
+                else:
+                    rec.balance_capital_scheduled = 0.0
+                    rec.balance_total_interest_month_scheduled = 0.0
 
     @api.depends('interest_month_surpluy', 'months_quantity')
     def _compute_total_interest_month_surpluy(self):
@@ -710,15 +840,25 @@ class LoanApplication(models.Model):
                 )
 
     def reset_payroll(self):
+        self._check_not_only_loan_user()
         for rec in self:
-            rec.loan_payment_ids.unlink()
+            non_draft_payments = rec.loan_payment_ids.filtered(lambda p: p.state != 'draft')
+            if non_draft_payments:
+                raise ValidationError(_(
+                    "No se puede restablecer el préstamo '%s' porque tiene %s cuota(s) que no están en estado Borrador."
+                ) % (rec.name or rec.id, len(non_draft_payments)))
+            draft_payments = rec.loan_payment_ids.filtered(lambda p: p.state == 'draft')
+            if draft_payments:
+                draft_payments.unlink()
             rec.state = 'init'
 
     def return_approval(self):
+        self._check_not_only_loan_user()
         for rec in self:
             rec.state = 'approval'
 
     def return_progress(self):
+        self._check_not_only_loan_user()
         for rec in self:
             rec.state = 'progress'
 
@@ -733,12 +873,16 @@ class LoanApplication(models.Model):
         }
 
     def massive_approve_loan(self):
+        self._check_admin_role(_("Aprobación masiva"))
         for r in self:
             r._compute_index_loan_fixed_fee()
             r.approve_loan()
 
     def massive_verification_pass(self):
-        self.state = 'verificate'
+        self._check_admin_role(_("Verificación masiva"))
+        init_loans = self.filtered(lambda r: r.state == 'init')
+        if init_loans:
+            init_loans.write({'state': 'verificate'})
 
     @api.depends('loan_payment_ids.state', 'loan_payment_ids.date')
     def _compute_missing_payments(self):
@@ -765,7 +909,12 @@ class LoanApplication(models.Model):
 
             rec.missing_payments = max(0, len(due_payments) - len(confirmed_due))
             rec.total_payments_confirm = len(confirmed_due)
-            rec.report_missing_payments = rec.missing_payments
+            if (
+                rec.report_missing_payments != rec.missing_payments
+                and not rec._is_only_loan_user()
+                and rec.check_access_rights('write', raise_exception=False)
+            ):
+                rec.report_missing_payments = rec.missing_payments
 
     @api.onchange('interest_day_rest')
     def _onchange_interest_day_rest(self):
@@ -785,8 +934,9 @@ class LoanApplication(models.Model):
         }
 
     def approval_state(self):
+        self._check_not_only_loan_user()
         for rec in self:
-            group = rec.env.ref('rod_cooperativa.group_rod_cooperativa_operator')
+            group = rec.env.ref('rod_cooperativa.group_rod_cooperativa_operator').sudo()
             # group = self.env.ref('rod_cooperativa.group_rod_cooperativa_administrator')
             users = group.users
             activity_type_xml = rec.env.ref('mail.mail_activity_data_todo')
@@ -801,6 +951,7 @@ class LoanApplication(models.Model):
             rec.state = 'approval'
 
     def approve_egreso(self):
+        self._check_accounting_role()
         account_move_id = False
 
         for record in self:
@@ -816,20 +967,26 @@ class LoanApplication(models.Model):
                 ) % dict(self._fields['state'].selection).get(record.state, record.state))
 
             # =================================================================
-            # CANDADO DE DUPLICADOS: Si el asiento ya existe, evita recrearlo
+            # CANDADO DE DUPLICADOS: Si existe un asiento no cancelado, evita recrearlo
             # =================================================================
-            if record.accounting_entry_id:
+            if record.accounting_entry_id and record.accounting_entry_id.state != 'cancel':
                 account_move_id = record.accounting_entry_id
                 continue  # Salta la creación para este registro y evita duplicados
 
+            if not record.date_approval:
+                raise ValidationError(_("Debe registrar la Fecha de Aprobación antes de generar el asiento de egreso."))
             if not record.journal_id:
                 raise ValidationError(_("Debe seleccionar un Diario de Egreso antes de generar el asiento."))
             if not record.account_loan_id:
                 raise ValidationError(_("Debe seleccionar una Cuenta de Préstamo antes de generar el asiento."))
 
-            amount_loan_bs = round(record.amount_loan, 2)
-            amount_devolution_bs = round(record.amount_devolution_bs, 2)
-            interest_day_rest_bs = round(record.interest_day_rest_bs, 2)
+            amount_loan_bs = round(record.amount_loan or 0.0, 2)
+            amount_devolution_bs = round(record.amount_devolution_bs or 0.0, 2)
+            interest_day_rest_bs = round(record.interest_day_rest_bs or 0.0, 2)
+            if amount_loan_bs <= 0:
+                raise ValidationError(_(
+                    "El monto del préstamo en Bolivianos debe ser mayor a 0 para generar el asiento de egreso."
+                ))
 
             data = (0, 0, {'account_id': record.account_loan_id.id,
                            'debit': amount_loan_bs, 'credit': 0,
@@ -840,6 +997,10 @@ class LoanApplication(models.Model):
 
             if record.loan_historical_coaa > 0:
                 loan_hist_coaa_bs = round(record.loan_historical_coaa, 2)
+                if loan_hist_coaa_bs > amount_loan_bs:
+                    raise ValidationError(_(
+                        "El monto de préstamo histórico COAA (%.2f Bs.) no puede superar el monto del préstamo (%.2f Bs.)."
+                    ) % (loan_hist_coaa_bs, amount_loan_bs))
                 amount = round(amount_loan_bs - loan_hist_coaa_bs, 2)
                 data = (0, 0, {'account_id': record.account_loan_id.id,
                                'debit': 0, 'credit': loan_hist_coaa_bs, 'partner_id': record.partner_id.id,
@@ -847,20 +1008,26 @@ class LoanApplication(models.Model):
                                'amount_currency': 0
                                })
                 val.append(data)
-                data = (0, 0, {'account_id': record.account_loan_id.id,
-                               'debit': 0, 'credit': amount, 'partner_id': record.partner_id.id,
-                               'name': 'BENEFICIARIO',
-                               'amount_currency': 0
-                               })
-                val.append(data)
+                if amount > 0:
+                    data = (0, 0, {'account_id': record.account_loan_id.id,
+                                   'debit': 0, 'credit': amount, 'partner_id': record.partner_id.id,
+                                   'name': 'BENEFICIARIO',
+                                   'amount_currency': 0
+                                   })
+                    val.append(data)
             else:
-                if not record.account_egreso_id:
-                    raise ValidationError(_("Debe seleccionar una Cuenta de Egreso antes de generar el asiento."))
                 if record.refinance_loan_id:
                     amount_amortizacion = round(amount_loan_bs - amount_devolution_bs - interest_day_rest_bs, 2)
                     amount_loan = round(amount_loan_bs - (amount_amortizacion + interest_day_rest_bs), 2)
 
+                    if amount_amortizacion < 0 or amount_loan < 0:
+                        raise ValidationError(_(
+                            "Los montos de refinanciamiento (monto a entregar + días excedentes) superan el monto del préstamo."
+                        ))
+
                     if amount_loan > 0:
+                        if not record.account_egreso_id:
+                            raise ValidationError(_("Debe seleccionar una Cuenta de Egreso antes de generar el asiento."))
                         data = (0, 0, {'account_id': record.account_egreso_id.id,
                                        'debit': 0, 'credit': amount_loan,
                                        'amount_currency': 0
@@ -883,11 +1050,21 @@ class LoanApplication(models.Model):
                                        })
                         val.append(data)
                 else:
+                    if not record.account_egreso_id:
+                        raise ValidationError(_("Debe seleccionar una Cuenta de Egreso antes de generar el asiento."))
                     data = (0, 0, {'account_id': record.account_egreso_id.id,
                                    'debit': 0, 'credit': amount_loan_bs,
                                    'amount_currency': 0
                                    })
                     val.append(data)
+
+            total_debit = round(sum(line[2]['debit'] for line in val), 2)
+            total_credit = round(sum(line[2]['credit'] for line in val), 2)
+            if total_debit <= 0 or total_debit != total_credit:
+                raise ValidationError(_(
+                    "El asiento de egreso no cuadra (Debe: %.2f Bs. / Haber: %.2f Bs.). "
+                    "Verifique los montos del préstamo antes de generar el asiento."
+                ) % (total_debit, total_credit))
 
             # Glosa siempre con valores en Bolivianos (BS.)
             glosa_amount = amount_loan_bs
@@ -971,23 +1148,48 @@ class LoanApplication(models.Model):
             raise UserError("No se pudo procesar el asiento debido a que no hay datos válidos de préstamo.")
 
     def update_loan(self):
-        for record in self:
-            record._compute_balance_capital()
-            record._compute_change_dollars_bolivian()
-            record._onchange_interest_day_rest()
-            record._onchange_amount_devolution()
-            record._compute_balance_capital_bs()
-            record._compute_ending_date_period()
+        """Actualiza saldos, conversiones en Bs y fecha de finalización en lote (solo Administrador)."""
+        self._check_admin_role(_("Actualizar préstamo"))
+        ctx = dict(self.env.context, mail_notrack=True, tracking_disable=True)
+        records = self.with_context(ctx)
+
+        records._compute_balance_capital()
+        for record in records:
+            rate = record._get_exchange_rate()
+            if record.loan_currency_mode == 'usd' and record.amount_loan_dollars:
+                record.amount_loan = record.amount_loan_dollars * rate
+            if record.interest_day_rest:
+                record.interest_day_rest_bs = record.interest_day_rest * rate
+            if record.amount_devolution:
+                record.amount_devolution_bs = record.amount_devolution * rate
+        records._compute_balance_capital_bs()
+        records._compute_ending_date_period()
+
+        return {
+            'type': 'ir.actions.client',
+            'tag': 'display_notification',
+            'params': {
+                'title': _("Actualización completada"),
+                'message': _("Se actualizaron saldos y fechas en %s préstamo(s).") % len(records),
+                'sticky': False,
+                'type': 'success',
+            }
+        }
 
 
     def finalized_loan(self):
+        self._check_not_only_loan_user()
+        self.ensure_one()
         if self.state != 'progress':
-            raise ValidationError('No se puede liquidar este prestamo.')
-        if self.balance_capital_scheduled > 0:
+            raise ValidationError(_('No se puede liquidar este préstamo.'))
+        self._compute_balance_capital()
+        self._compute_balance_capital_bs()
+        has_scheduled = bool(self.loan_payment_ids.filtered(lambda p: p.state == 'scheduled'))
+        if has_scheduled and self.balance_capital_scheduled > 0:
             balance = self.balance_capital_scheduled
         else:
             balance = self.balance_capital
-        if self.balance_total_interest_month_scheduled > 0:
+        if has_scheduled and self.balance_total_interest_month_scheduled > 0:
             balance_interest = self.balance_total_interest_month_scheduled
         else:
             balance_interest = self.balance_total_interest_month
@@ -1002,10 +1204,9 @@ class LoanApplication(models.Model):
             'default_date_approval': self.date_approval,
             'default_balance_capital': balance if balance != 0 else self.balance_capital_auxiliar,
             'default_balance_total_interest_month': balance_interest if balance_interest != 0 else self.balance_total_interest_month_auxiliar,
-
         }
         return {
-            'name': 'Pago de aportes',
+            'name': _('Liquidación de préstamo'),
             'type': 'ir.actions.act_window',
             'res_model': 'form.finalized.loan',
             'view_mode': 'form',
@@ -1014,7 +1215,10 @@ class LoanApplication(models.Model):
             'target': 'new',
         }
 
-    @api.depends('balance_capital', 'balance_total_interest_month')
+    @api.depends(
+        'balance_capital', 'balance_total_interest_month',
+        'balance_capital_scheduled', 'balance_total_interest_month_scheduled',
+    )
     def _compute_balance_capital_bs(self):
         for rec in self:
             rate = rec._get_exchange_rate()
@@ -1024,14 +1228,20 @@ class LoanApplication(models.Model):
             rec.balance_total_interest_month_scheduled_bs = rec.balance_total_interest_month_scheduled * rate
 
     def amortization(self):
+        self._check_not_only_loan_user()
         self.ensure_one()
+        if self.state != 'progress':
+            raise ValidationError(_("Solo se puede amortizar un préstamo que esté en estado 'En Proceso'."))
+
+        self._compute_balance_capital()
+        self._compute_balance_capital_bs()
+        has_scheduled = bool(self.loan_payment_ids.filtered(lambda p: p.state == 'scheduled'))
 
         # Inicializamos las variables con 0 por seguridad
-        capital_rest = 0
-        capital_rest_bs = 0
-        interest_rest = 0
-        interest_rest_bs = 0
-        scheduled = False
+        capital_rest = 0.0
+        capital_rest_bs = 0.0
+        interest_rest = 0.0
+        interest_rest_bs = 0.0
 
         # === 1. NORMAL ===
         if self.balance_capital > 0:
@@ -1042,16 +1252,16 @@ class LoanApplication(models.Model):
             interest_rest = self.balance_total_interest_month
             interest_rest_bs = self.balance_total_interest_month_bs
 
-        # === 2. SCHEDULED (tiene prioridad sobre normal) ===
-        if self.balance_capital_scheduled > 0:
-            capital_rest = self.balance_capital_scheduled
-            capital_rest_bs = self.balance_capital_scheduled_bs
-            scheduled = True
+        # === 2. SCHEDULED (tiene prioridad solo si realmente existen cuotas programadas) ===
+        if has_scheduled:
+            if self.balance_capital_scheduled > 0:
+                capital_rest = self.balance_capital_scheduled
+                capital_rest_bs = self.balance_capital_scheduled_bs
+            if self.balance_total_interest_month_scheduled > 0:
+                interest_rest = self.balance_total_interest_month_scheduled
+                interest_rest_bs = self.balance_total_interest_month_scheduled_bs
 
-        if self.balance_total_interest_month_scheduled > 0:
-            interest_rest = self.balance_total_interest_month_scheduled
-            interest_rest_bs = self.balance_total_interest_month_scheduled_bs
-            scheduled = True
+        capital_initial = self.amount_loan if self.loan_currency_mode == 'bob' else self.amount_loan_dollars
         return {
             'name': 'Formulario de amortizacion',
             'type': 'ir.actions.act_window',
@@ -1059,63 +1269,65 @@ class LoanApplication(models.Model):
             'view_mode': 'form',
             'target': 'new',
             'context': {
-                'default_capital_initial': self.amount_loan_dollars,
+                'default_capital_initial': round(capital_initial or 0.0, 2),
                 'default_data_loan_id': self.id,
 
-                # USD
-                'default_capital_rest': capital_rest,
-                'default_interest_days_rest': interest_rest,
+                # USD / Moneda base del plan
+                'default_capital_rest': round(capital_rest or 0.0, 2),
+                'default_interest_days_rest': round(interest_rest or 0.0, 2),
 
                 # BS
-                'default_total_capital_rest': capital_rest_bs,
-                'default_interest_days_rest_bs': interest_rest_bs,
+                'default_total_capital_rest': round(capital_rest_bs or 0.0, 2),
+                'default_interest_days_rest_bs': round(interest_rest_bs or 0.0, 2),
 
                 'default_quantity_month_initial': self.months_quantity,
                 'default_fixed_fee': self.fixed_fee,
                 'default_total_fixed_fee': self.total_fixed_fee,
                 'default_quantity_month_payment': self.total_payments_confirm,
-                'default_scheduled': scheduled,
 
-                # Flag para pintar en rojo
-                'default_scheduled': self.balance_capital_scheduled > 0 or self.balance_total_interest_month_scheduled > 0,
+                # Flag único para pintar en rojo cuando existen cuotas programadas
+                'default_scheduled': has_scheduled,
             },
         }
 
     def update_loan_refinance(self):
+        self._check_admin_role(_("Actualizar refinanciamiento"))
+        today = fields.Date.context_today(self)
+        drafts_to_unlink = self.env['loan.payment']
         draft_to_show = self.env['loan.payment']
-        start = date(2023, 1, 1)
+
         for record in self:
-            if record.state == 'refinanced' or record.state == 'expansion':
-                record.loan_payment_ids.filtered(lambda x:x.state == 'draft').unlink()
-            if record.state == 'progress':
-                draft_payments = record.loan_payment_ids.filtered(lambda x:x.state == 'draft' and x.date <= fields.Date.today())
-                draft_to_show |= draft_payments
+            if record.state in ('refinanced', 'expansion'):
+                drafts_to_unlink |= record.loan_payment_ids.filtered(lambda x: x.state == 'draft')
+            elif record.state == 'progress':
+                draft_to_show |= record.loan_payment_ids.filtered(
+                    lambda x: x.state == 'draft' and x.date and x.date <= today
+                )
+
+        if drafts_to_unlink:
+            drafts_to_unlink.unlink()
+
         if not draft_to_show:
-            # Notificación agradable
             return {
                 'type': 'ir.actions.client',
                 'tag': 'display_notification',
                 'params': {
                     'title': _("Revisión completada"),
-                    'message': _("No se encontraron pagos en borrador vinculados a esta solicitud."),
+                    'message': _("No se encontraron pagos en borrador vencidos. Borradores depurados: %s.") % len(drafts_to_unlink),
                     'sticky': False,
                     'type': 'success',
                 }
             }
-                # Abre una ventana con solo esos pagos en borrador
-        action = {
+
+        return {
             'name': _('Pagos en borrador'),
             'type': 'ir.actions.act_window',
             'res_model': 'loan.payment',
             'view_mode': 'tree,form',
             'domain': [('id', 'in', draft_to_show.ids)],
-            'context': {
-                # 'search_default_draft': 1,
-                # 'default_loan_application_id': self.id,
-            },
+            'context': {},
             'target': 'current',
         }
-        return action
 
     # @api.depends('fixed_fee')
     # def _compute_total_fixed_fee(self):
@@ -1126,8 +1338,15 @@ class LoanApplication(models.Model):
     def _compute_ending_date_period(self):
         for rec in self:
             if rec.loan_payment_ids:
+                rec.ending_date_period = rec.loan_payment_ids[-1].date
+            else:
+                rec.ending_date_period = False
+
+    @api.depends('loan_payment_ids', 'date_approval')
+    def _compute_last_payment_info(self):
+        for rec in self:
+            if rec.loan_payment_ids:
                 last_payment = rec.loan_payment_ids[-1]
-                rec.ending_date_period = last_payment.date
                 rec.last_payment_id = last_payment
                 state_value = last_payment.state
                 selection = rec.loan_payment_ids._fields['state'].selection
@@ -1137,7 +1356,6 @@ class LoanApplication(models.Model):
                 rec.last_interest_month_surpluy = last_payment.interest_month_surpluy or 0.0
                 rec.last_interest_month_surpluy_bolivianos = last_payment.interest_month_surpluy_bolivianos or 0.0
             else:
-                rec.ending_date_period = False
                 rec.last_payment_id = False
                 rec.state_last_payment = False
                 rec.last_capital_index_initial = 0.0
@@ -1146,6 +1364,7 @@ class LoanApplication(models.Model):
                 rec.last_interest_month_surpluy_bolivianos = 0.0
 
     def done_loan(self):
+        self._check_not_only_loan_user()
         for rec in self:
             if rec.state != 'liquidation_process':
                 pending_payments = rec.loan_payment_ids.filtered(
@@ -1163,58 +1382,60 @@ class LoanApplication(models.Model):
 
     def recalculate_historical(self):
         """
-        Versión Ultra-Optimizada para recálculo masivo de cuotas históricas.
+        Recálculo optimizado en lote de intereses y conversiones en Bs (solo Administrador).
+        Protege cuotas que ya tienen asiento contable publicado.
         """
-        
-        # Desactivar contexto de mensajería/tracking para acelerar la velocidad x10
+        self._check_admin_role(_("Actualizar intereses"))
         ctx = dict(self.env.context, mail_notrack=True, tracking_disable=True)
         records_to_process = self.with_context(ctx)
 
-        total_records = len(records_to_process)
-        _logger.info("==================================================")
-        _logger.info("🚀 INICIANDO RECÁLCULO HISTÓRICO OPTIMIZADO (%s préstamos)", total_records)
-        _logger.info("==================================================")
+        eligible_states = ('draft', 'scheduled', 'ministry_defense', 'ministry_defense_warrantor', 'payment_mora')
+        payments = records_to_process.mapped('loan_payment_ids').filtered(
+            lambda x: x.state in eligible_states
+            and not (x.account_move_id and x.account_move_id.state == 'posted')
+        )
 
-        count = 0
-        for record in records_to_process:
-            count += 1
-
-            # Filtramos solo pagos en borrador o los que coincidan con la cantidad de meses
-            payments = record.loan_payment_ids.filtered(
-                lambda x: x.state in ('draft', 'scheduled', 'ministry_defense', 'ministry_defense_warrantor',
-                                      'payment_mora'))
+        _logger.info(
+            "Recálculo masivo optimizado: %s préstamo(s), %s cuota(s) elegible(s) sin asiento publicado.",
+            len(records_to_process),
+            len(payments),
+        )
+        if payments:
             payments._compute_interest()
-
-            # if record.months_quantity >= len(payments):
-            #     _logger.info("[%s/%s] Recalculando %s cuotas del Préstamo %s (Socio: %s)",
-            #                  count, total_records, len(payments), record.name or record.id, record.partner_id.name)
-            #     # 🚀 OPTIMIZACIÓN CLAVE: Se pasa el recordset completo de golpe.
-            #     payments._compute_interest()
-            #
-            # else:
-            #     _logger.warning("  ⚠️ Se omite Préstamo %s: Meses configurados (%s) != Cuotas reales (%s)",
-            #                     record.name, record.months_quantity, len(payments))
-
-        _logger.info("==================================================")
-        _logger.info("✅ PROCESO COMPLETADO EXITOSAMENTE PARA %s REGISTROS", total_records)
-        _logger.info("==================================================")
 
         return {
             'type': 'ir.actions.client',
             'tag': 'display_notification',
             'params': {
-                'title': "Recálculo Finalizado",
-                'message': f"Se recalcularon exitosamente {total_records} préstamos.",
+                'title': _("Recálculo Finalizado"),
+                'message': _("Se recalcularon %s cuota(s) en %s préstamo(s) (omitiendo cuotas con asiento publicado).") % (
+                    len(payments), len(records_to_process)
+                ),
                 'sticky': False,
                 'type': 'success',
             }
         }
 
     def loan_observed(self):
+        self._check_not_only_loan_user()
         for record in self:
             record.state = 'observed'
             record.message_post(body=_("El préstamo ha sido marcado como observado. Se requiere revisión adicional."))
 
     def loan_change_dollar(self):
-        for rec in self.loan_payment_ids:
-            rec.action_change_dollar()
+        """Actualiza montos equivalentes en Bs de las cuotas en lote (solo Administrador)."""
+        self._check_admin_role(_("Actualizar tipo de cambio"))
+        ctx = dict(self.env.context, mail_notrack=True, tracking_disable=True)
+        payments = self.with_context(ctx).mapped('loan_payment_ids')
+        if payments:
+            payments.action_change_dollar()
+        return {
+            'type': 'ir.actions.client',
+            'tag': 'display_notification',
+            'params': {
+                'title': _("Tipo de cambio actualizado"),
+                'message': _("Se actualizaron %s cuota(s) en %s préstamo(s).") % (len(payments), len(self)),
+                'sticky': False,
+                'type': 'success',
+            }
+        }

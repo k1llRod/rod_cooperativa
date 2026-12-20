@@ -187,43 +187,37 @@ class ReconcileLoan(models.TransientModel):
 
         reconciled_count = 0
         conciliable_states = ('scheduled', 'draft', 'pending', 'not_discounted', False)
+        codes_with_loans = set()
 
         for loan in partner_loan_ids:
             code_contact = loan.partner_id.code_contact
             if not code_contact:
                 continue
+            codes_with_loans.add(code_contact)
 
             filings = filing_by_eit.get(code_contact) or []
-            filing = next((f for f in filings if f.state == 'draft'), None)
-            if not filing:
+            draft_filings = [f for f in filings if f.state == 'draft']
+            if not draft_filings:
                 continue
 
-            # Pagos del período
+            # Pagos del período en estados conciliables (sin marcar no_reconciled antes de probar otros préstamos del socio)
             payments_period = loan.loan_payment_ids.filtered(lambda p: p.period == period)
-
             if not payments_period:
-                filing.write({
-                    'state': 'no_reconciled',
-                    'period_process': period,
-                    'date_process': self.date_field_select,
-                })
                 continue
 
-            # Pagos del período que estén en estados conciliables
             verify_period = payments_period.filtered(lambda p: p.state in conciliable_states)
-
             if not verify_period:
-                # Nunca sobrescribir pagos ya confirmados (ministry_defense, transfer, liquidación, etc.)
-                filing.write({
-                    'state': 'no_reconciled',
-                    'period_process': period,
-                    'date_process': self.date_field_select,
-                })
                 continue
 
             # --- AQUÍ CAPTURAMOS EL PAGO ---
-            # Tomamos el primer pago encontrado del periodo
+            # Tomamos el primer pago conciliable encontrado del periodo
             pago_encontrado = verify_period[0]
+
+            # Emparejamos con el registro del archivador cuyo monto sea más cercano a la cuota
+            filing = min(
+                draft_filings,
+                key=lambda f: abs((f.amount_bs or 0.0) - (pago_encontrado.amount_total_bs or 0.0)),
+            )
 
             # 4) Conciliar pago
             vals_payment = {
@@ -247,6 +241,17 @@ class ReconcileLoan(models.TransientModel):
             })
 
             reconciled_count += 1
+
+        # Marcar como no conciliados los registros restantes de socios con préstamos activos sin cuota conciliable
+        remaining_filings = filing_cabinet_ids.filtered(
+            lambda f: f.state == 'draft' and f.eit_item in codes_with_loans
+        )
+        if remaining_filings:
+            remaining_filings.write({
+                'state': 'no_reconciled',
+                'period_process': period,
+                'date_process': self.date_field_select,
+            })
 
         # 6) Resumen final
         total = len(filing_cabinet_ids)

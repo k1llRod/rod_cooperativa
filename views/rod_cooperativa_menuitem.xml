@@ -60,6 +60,12 @@
                 parent="rod_cooperativa.rod_cooperativa_configuration"
                 sequence="2"
                 action="rod_cooperativa.action_partner_category"/>
+      <menuitem id="rod_cooperativa.rod_cooperativa_loan_accounting_config"
+                name="Configuración contable"
+                parent="rod_cooperativa.rod_cooperativa_configuration"
+                sequence="3"
+                groups="rod_cooperativa.group_rod_cooperativa_administrator"
+                action="rod_cooperativa.action_loan_accounting_config"/>
 
 <!--      ICONO ASOCIADOS-->
 <!--      <menuitem name="Socios"-->

@@ -28,6 +28,8 @@
         'security/security.xml',
         'security/ir.model.access.csv',
         'views/res_config_settings.xml',
+        'views/loan_accounting_config.xml',
+        'data/loan_accounting_config_data.xml',
         'views/loan_application.xml',
         'views/partner_category.xml',
         'views/loan_payments.xml',

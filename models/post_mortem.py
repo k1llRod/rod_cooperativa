@@ -1,5 +1,5 @@
 from odoo import api, fields, models, tools, _
-from odoo.exceptions import UserError
+from odoo.exceptions import AccessError, UserError, ValidationError
 
 class PostMortem(models.Model):
     _name = 'post.mortem'
@@ -43,20 +43,27 @@ class PostMortem(models.Model):
                              string='Estado', default='draft')
 
     @api.model
+    def _get_param_int(self, key):
+        raw_val = self.env['ir.config_parameter'].sudo().get_param(key, default=False)
+        raw_str = str(raw_val).strip() if raw_val else ''
+        return int(raw_str) if raw_str.isdigit() and raw_str != '0' else False
+
+    @api.model
     def create(self, vals):
         # Secuencia
         if not vals.get('name') or vals.get('name') == '/':
             vals['name'] = self.env['ir.sequence'].next_by_code('post.mortem') or '/'
 
-        # Obtener parámetros de configuración y asegurar que sean INT
-        params = self.env['ir.config_parameter'].sudo()
-        vals['account_pm_debe_id'] = int(params.get_param('rod_cooperativa.account_pm_debe_id', default=0)) or False
-        vals['account_pm_post_mortem_id'] = int(
-            params.get_param('rod_cooperativa.account_pm_post_mortem_id', default=0)) or False
-        vals['account_pm_regulation_cup_id'] = int(
-            params.get_param('rod_cooperativa.account_pm_regulation_cup_id', default=0)) or False
-        vals['account_pm_inscription_id'] = int(
-            params.get_param('rod_cooperativa.account_pm_inscription_id', default=0)) or False
+        # Cargar cuentas desde Ajustes solo si no fueron indicadas explícitamente
+        param_map = {
+            'account_pm_debe_id': 'rod_cooperativa.account_pm_debe_id',
+            'account_pm_post_mortem_id': 'rod_cooperativa.account_pm_post_mortem_id',
+            'account_pm_regulation_cup_id': 'rod_cooperativa.account_pm_regulation_cup_id',
+            'account_pm_inscription_id': 'rod_cooperativa.account_pm_inscription_id',
+        }
+        for field_name, param_key in param_map.items():
+            if not vals.get(field_name):
+                vals[field_name] = self._get_param_int(param_key)
 
         return super(PostMortem, self).create(vals)
 
@@ -90,88 +97,123 @@ class PostMortem(models.Model):
         self.state = 'verification'
 
     def action_draft(self):
-        self.state = 'draft'
+        for record in self:
+            if record.account_move_id and record.account_move_id.state == 'posted':
+                raise UserError(_(
+                    "No se puede volver a borrador porque el asiento contable '%s' ya está publicado. "
+                    "Primero debe cancelarlo o pasarlo a borrador en Contabilidad."
+                ) % (record.account_move_id.name or record.account_move_id.id))
+            record.state = 'draft'
 
     def action_paid(self):
-        for record in self:
-            # 1. Validar equilibrio contable
-            total_haber = record.amount_pm_post_mortem + record.amount_pm_regulation_cup + record.amount_pm_inscription
-            if round(record.amount_pm_debe, 2) != round(total_haber, 2):
-                raise UserError(
-                    _("El asiento contable no está en equilibrio (Debe: %s != Haber: %s).") % (record.amount_pm_debe,
-                                                                                               total_haber))
+        if not self.env.su and not (
+            self.env.user.has_group('rod_cooperativa.group_rod_cooperativa_operator')
+            or self.env.user.has_group('rod_cooperativa.group_rod_cooperativa_administrator')
+        ):
+            raise AccessError(_(
+                "Solo los roles Operador o Administrador pueden generar el asiento contable de Post-Mortem."
+            ))
 
-            # 2. Validar que las cuentas estén configuradas
-            if not record.account_pm_debe_id or not record.account_pm_post_mortem_id:
-                raise UserError(_("Faltan cuentas contables por configurar en la pestaña 'Contabilidad' o en Ajustes."))
+        last_move = False
+        for record in self:
+            # Candado anti-duplicados: si ya tiene asiento activo, no crear otro
+            if record.account_move_id and record.account_move_id.state != 'cancel':
+                if record.state != 'paid':
+                    record.state = 'paid'
+                last_move = record.account_move_id
+                continue
+
+            debe = round(record.amount_pm_debe or 0.0, 2)
+            neto = round(record.amount_pm_post_mortem or 0.0, 2)
+            cup = round(record.amount_pm_regulation_cup or 0.0, 2)
+            ins = round(record.amount_pm_inscription or 0.0, 2)
+
+            if debe <= 0:
+                raise UserError(_("El monto de salida Post-Mortem (Debe) debe ser mayor a 0."))
+            if neto < 0 or cup < 0 or ins < 0:
+                raise UserError(_("Los montos del Haber en Post-Mortem no pueden ser negativos."))
+
+            # 1. Validar equilibrio contable
+            total_haber = round(neto + cup + ins, 2)
+            if debe != total_haber:
+                raise UserError(_(
+                    "El asiento contable no está en equilibrio (Debe: %.2f != Haber: %.2f)."
+                ) % (debe, total_haber))
+
+            # 2. Validar cuentas obligatorias según montos > 0
+            if not record.account_pm_debe_id:
+                raise UserError(_("Debe configurar la Cuenta salida Post-Mortem (Debe)."))
+            if neto > 0 and not record.account_pm_post_mortem_id:
+                raise UserError(_("Debe configurar la Cuenta Post-Mortem (Haber)."))
+            if cup > 0 and not record.account_pm_regulation_cup_id:
+                raise UserError(_("Debe configurar la Cuenta tasa de regulación CUP (Haber)."))
+            if ins > 0 and not record.account_pm_inscription_id:
+                raise UserError(_("Debe configurar la Cuenta desvinculación Post-Mortem (Haber)."))
+
+            journal = record.journal_id or self.env['account.journal'].search([('type', '=', 'general')], limit=1)
+            if not journal:
+                raise UserError(_("Debe seleccionar un Diario de registro antes de generar el asiento contable."))
 
             # 3. Preparar las líneas del asiento (Account Move Lines)
-            line_ids = []
-
-            # Línea del DEBE (Gasto)
-            line_ids.append((0, 0, {
-                # 'name': _('Auxilio Funerario - %s') % record.partner_id.name,
+            line_ids = [(0, 0, {
                 'name': '',
                 'account_id': record.account_pm_debe_id.id,
-                'debit': record.amount_pm_debe,
+                'debit': debe,
                 'credit': 0.0,
                 'partner_id': record.partner_id.id,
-            }))
+            })]
 
-            # Líneas del HABER (Distribución)
-            # A. Neto Post Mortem
-            if record.amount_pm_post_mortem > 0:
+            if neto > 0:
                 line_ids.append((0, 0, {
-                    'name': _(''),
+                    'name': '',
                     'account_id': record.account_pm_post_mortem_id.id,
                     'debit': 0.0,
-                    'credit': record.amount_pm_post_mortem,
+                    'credit': neto,
                     'partner_id': record.partner_id.id,
                 }))
 
-            # B. Tasa Regulación CUP
-            if record.amount_pm_regulation_cup > 0:
+            if cup > 0:
                 line_ids.append((0, 0, {
-                    'name': _(''),
+                    'name': '',
                     'account_id': record.account_pm_regulation_cup_id.id,
                     'debit': 0.0,
-                    'credit': record.amount_pm_regulation_cup,
+                    'credit': cup,
                     'partner_id': record.partner_id.id,
                 }))
 
-            # C. Inscripción / Desvinculación
-            if record.amount_pm_inscription > 0:
+            if ins > 0:
                 line_ids.append((0, 0, {
-                    'name': _(''),
+                    'name': '',
                     'account_id': record.account_pm_inscription_id.id,
                     'debit': 0.0,
-                    'credit': record.amount_pm_inscription,
+                    'credit': ins,
                     'partner_id': record.partner_id.id,
                 }))
 
             # 4. Crear el Asiento Contable (Account Move)
             move_vals = {
-                'date': fields.Date.context_today(self),
-                'journal_id': record.journal_id.id or self.env['account.journal'].search([('type', '=', 'general')],
-                                                                                         limit=1).id,
+                'date': record.payment_date or fields.Date.context_today(self),
+                'journal_id': journal.id,
                 'ref': record.name,
                 'move_type': 'entry',
                 'line_ids': line_ids,
             }
 
             move = self.env['account.move'].create(move_vals)
-            # move.action_post()  # Publicar el asiento automáticamente
 
             # 5. Guardar referencia del asiento y cambiar estado
             record.write({
                 'account_move_id': move.id,
-                'state': 'paid'
+                'state': 'paid',
             })
+            last_move = move
+
+        if len(self) == 1 and last_move:
             return {
-                'name': _('Asiento contable - %s') % record.name,
+                'name': _('Asiento contable - %s') % self.name,
                 'type': 'ir.actions.act_window',
                 'res_model': 'account.move',
-                'res_id': move.id,
+                'res_id': last_move.id,
                 'view_mode': 'form',
                 'target': 'current',
             }

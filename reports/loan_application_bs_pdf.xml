@@ -90,6 +90,9 @@
                                             <span t-field="o.partner_id"/>
                                         </td>
                                         <td>
+                                            <strong>TASA DE INTERES:</strong>
+                                        </td>
+                                        <td>
                                             <t t-if="o.with_guarantor == 'mortgage'">
                                                 <span t-field="o.monthly_interest_mortgage"/>
                                             </t>
@@ -99,6 +102,7 @@
                                             <t t-elif="o.with_guarantor == 'mortgage_especial'">
                                                 <span t-field="o.mortgage_especial_loan"/>
                                             </t>
+                                             %
                                         </td>
                                     </tr>
                                     <tr>
