@@ -303,6 +303,50 @@
             </field>
         </record>
 
+        <record model="ir.ui.view" id="loan_payment_mindef_tree_id">
+            <field name="name">loan.payment.mindef.tree</field>
+            <field name="model">loan.payment</field>
+            <field name="arch" type="xml">
+                <tree create="0" delete="0"
+                      decoration-info="state in ('transfer', 'ministry_defense', 'ministry_defense_warrantor')"
+                      decoration-warning="state in ('scheduled', 'scheduled_mora')"
+                      decoration-danger="state in ('not_discounted', 'payment_mora')">
+                    <header>
+                        <button name="create_report_excel" string="Reporte MINDEF" type="object" class="oe_highlight"/>
+                    </header>
+                    <field name="company_id" invisible="1"/>
+                    <field name="currency_id" invisible="1"/>
+                    <field name="currency_id_dollar" invisible="1"/>
+                    <field name="code_contact" optional="show"/>
+                    <field name="ci_partner" optional="show"/>
+                    <field name="partner_id" optional="show"/>
+                    <field name="partner_status_especific" optional="show"/>
+                    <field name="loan_application_ids" optional="show"/>
+                    <field name="with_guarantor" optional="show"/>
+                    <field name="loan_currency_mode" optional="show" widget="badge"
+                           decoration-success="loan_currency_mode == 'bob'"
+                           decoration-muted="loan_currency_mode == 'usd'"/>
+                    <field name="name" optional="show"/>
+                    <field name="period" optional="show"/>
+                    <field name="date" optional="show"/>
+                    <field name="date_payment" optional="hidden"/>
+                    <field name="balance_capital_bs" widget="monetary" options="{'currency_field': 'currency_id'}" sum="Total"/>
+                    <field name="amount_total_bs" widget="monetary" options="{'currency_field': 'currency_id'}" sum="Total"/>
+                    <field name="amount_payment" widget="monetary" options="{'currency_field': 'currency_id'}" optional="show" sum="Total"/>
+                    <field name="amount_returned_coa" widget="monetary" options="{'currency_field': 'currency_id'}" optional="hidden" sum="Total"/>
+                    <field name="flag_state" optional="show" widget="badge"
+                           decoration-success="flag_state == 'progress'"
+                           decoration-muted="flag_state in ('done', 'refinanced', 'expansion', 'cancel')"/>
+                    <field name="state" widget="badge"
+                           decoration-info="state in ('transfer', 'ministry_defense', 'ministry_defense_warrantor')"
+                           decoration-warning="state in ('scheduled', 'scheduled_mora')"
+                           decoration-danger="state in ('not_discounted', 'payment_mora')"/>
+                    <field name="state_account" optional="show" widget="badge"/>
+                    <button name="open_loan_payment" type="object" class="oe_highlight" icon="fa-eye"/>
+                </tree>
+            </field>
+        </record>
+
         <record id="loan_payment_view_search_cooperativa" model="ir.ui.view">
             <field name="name">loan.payment.view.search.cooperativa</field>
             <field name="model">loan.payment</field>
@@ -312,43 +356,61 @@
                     <field name="ci_partner" string="C.I."/>
                     <field name="partner_id" string="Socio"/>
                     <field name="name" string="ID Pago"/>
+                    <field name="loan_application_ids" string="Solicitud"/>
                     <field name="account_move_id" string="Asiento Contable"/>
                     <field name="period" string="Periodo"/>
-                    
-
-                    <!--                    <field name="flag_state" string="Estado del préstamo (Flag)"/>-->
 
                     <separator/>
-                    <filter string="Estado del prestamo " name="flag_state"/>
+                    <filter string="Gestión actual" name="current_year"
+                            domain="[('date', '&gt;=', context_today().strftime('%Y-01-01')), ('date', '&lt;=', context_today().strftime('%Y-12-31'))]"/>
+                    <separator/>
+                    <filter string="Préstamos En Proceso" name="flag_progress" domain="[('flag_state', '=', 'progress')]"/>
+                    <separator/>
                     <filter string="Fecha Registro" name="filter_date" date="date"/>
                     <filter string="Fecha de Pago" name="filter_date_payment" date="date_payment"/>
 
                     <separator/>
+                    <filter string="Excluir Categoría &quot;A&quot; (MINDEF)" name="exclude_cat_a"
+                            domain="[('partner_status_especific', '!=', 'passive_reserve_a')]"/>
+                    <filter string="Solo Categoría &quot;A&quot; (Transferencia)" name="only_cat_a"
+                            domain="[('partner_status_especific', '=', 'passive_reserve_a')]"/>
+                    <filter string="Servicio activo" name="status_active_service"
+                            domain="[('partner_status_especific', '=', 'active_service')]"/>
+                    <filter string="Pasivo categoría &quot;B&quot;" name="status_passive_b"
+                            domain="[('partner_status_especific', '=', 'passive_reserve_b')]"/>
 
+                    <separator/>
                     <filter string="Borrador" name="state_draft" domain="[('state', '=', 'draft')]"/>
+                    <filter string="Programado" name="state_scheduled" domain="[('state', '=', 'scheduled')]"/>
+                    <filter string="Borrador o Programado" name="state_draft_scheduled"
+                            domain="[('state', 'in', ['draft', 'scheduled'])]"/>
                     <filter string="Confirmado (Transferencia)" name="state_transfer"
                             domain="[('state', '=', 'transfer')]"/>
                     <filter string="Ministerio de Defensa" name="state_mindef"
                             domain="[('state', '=', 'ministry_defense')]"/>
                     <filter string="No Descontado" name="state_not_discounted"
                             domain="[('state', '=', 'not_discounted')]"/>
+                    <filter string="Con Mora" name="state_mora"
+                            domain="[('state', 'in', ['payment_mora', 'scheduled_mora'])]"/>
 
                     <separator/>
+                    <filter string="Bolivianos" name="currency_bob" domain="[('loan_currency_mode', '=', 'bob')]"/>
+                    <filter string="Dólares (Histórico)" name="currency_usd" domain="[('loan_currency_mode', '=', 'usd')]"/>
+                    <separator/>
+                    <filter string="Sin Asiento Contable" name="sin_asiento" domain="[('account_move_id', '=', False)]"/>
 
+                    <separator/>
                     <group expand="0" string="Agrupar Por">
-                        <!--                        <filter string="Periodo / Estado"-->
-                        <!--                                name="group_period_state"-->
-                        <!--                                context="{'group_by': ['period', 'state']}"/>-->
-                        <filter string="Estado del Préstamo (Flag)"
-                                name="group_flag_state"
-                                context="{'group_by': 'flag_state'}"/>
-                        <separator/>
-                        <!--                        <filter string="Marcados (Flag)" name="flag_active" domain="[('flag_state', '=', True)]"/>-->
                         <filter string="Periodo" name="group_period" context="{'group_by': 'period'}"/>
-                        <filter string="Fecha Registro" name="group_date" context="{'group_by': 'date'}"/>
+                        <filter string="Tipo de Asociado" name="group_partner_status" context="{'group_by': 'partner_status_especific'}"/>
                         <filter string="Estado" name="group_state" context="{'group_by': 'state'}"/>
+                        <filter string="Estado del Préstamo (Flag)" name="group_flag_state" context="{'group_by': 'flag_state'}"/>
+                        <separator/>
+                        <filter string="Tipo de Préstamo" name="group_with_guarantor" context="{'group_by': 'with_guarantor'}"/>
+                        <filter string="Moneda" name="group_currency_mode" context="{'group_by': 'loan_currency_mode'}"/>
+                        <filter string="Fecha Registro" name="group_date" context="{'group_by': 'date'}"/>
                         <filter string="Asociado" name="group_partner" context="{'group_by': 'partner_id'}"/>
-                        <filter string="Tipo de Préstamo" name="group_type" context="{'group_by': 'type_loan'}"/>
+                        <filter string="Regular / Emergencia" name="group_type" context="{'group_by': 'type_loan'}"/>
                     </group>
                 </search>
             </field>
@@ -391,12 +453,48 @@
             <field name="view_mode">tree,form</field>
         </record>
 
-        <record id="action_loan_payments_not_discounted" model="ir.actions.act_window">
-            <field name="name">Pagos no descontados por MINDEF</field>
+        <record id="action_loan_payments_mindef" model="ir.actions.act_window">
+            <field name="name">Planilla MINDEF</field>
             <field name="res_model">loan.payment</field>
             <field name="view_mode">tree,form</field>
-            <field name="domain">[('state', 'in', ['not_discounted'])]</field>
-            <field name="help">Este reporte muestra los pagos no descontados por MINDEF.</field>
+            <field name="view_id" ref="loan_payment_mindef_tree_id"/>
+            <field name="search_view_id" ref="loan_payment_view_search_cooperativa"/>
+            <field name="context">{
+                'search_default_current_year': 1,
+                'search_default_group_period': 1,
+                'search_default_group_state': 1,
+                'search_default_group_flag_state': 1,
+            }</field>
+            <field name="help">Vista filtrada por gestión actual y agrupada por Periodo, Estado y Estado del Préstamo (Flag) para revisar cuotas y detectar borradores huérfanos antes de armar la planilla MINDEF.</field>
+        </record>
+
+        <record id="action_loan_payments_cat_a" model="ir.actions.act_window">
+            <field name="name">Pagos Categoría &quot;A&quot; (Transferencia)</field>
+            <field name="res_model">loan.payment</field>
+            <field name="view_mode">tree,form</field>
+            <field name="view_id" ref="loan_payment_mindef_tree_id"/>
+            <field name="search_view_id" ref="loan_payment_view_search_cooperativa"/>
+            <field name="domain">[('flag_state', '=', 'progress'), ('partner_status_especific', '=', 'passive_reserve_a')]</field>
+            <field name="context">{
+                'search_default_current_year': 1,
+                'search_default_group_period': 1,
+                'search_default_group_state': 1,
+            }</field>
+            <field name="help">Cuotas vigentes de socios Pasivo categoría &quot;A&quot; que pagan por transferencia y se excluyen de la planilla MINDEF.</field>
+        </record>
+
+        <record id="action_loan_payments_not_discounted" model="ir.actions.act_window">
+            <field name="name">Pagos no descontados / Mora</field>
+            <field name="res_model">loan.payment</field>
+            <field name="view_mode">tree,form</field>
+            <field name="domain">[('state', 'in', ['not_discounted', 'payment_mora', 'scheduled_mora'])]</field>
+            <field name="search_view_id" ref="loan_payment_view_search_cooperativa"/>
+            <field name="context">{
+                'search_default_current_year': 1,
+                'search_default_group_period': 1,
+                'search_default_group_state': 1,
+            }</field>
+            <field name="help">Este reporte muestra los pagos no descontados por MINDEF y cuotas con mora.</field>
             <field name="view_id" ref="loan_payment_report_tree_id"/>
         </record>
 

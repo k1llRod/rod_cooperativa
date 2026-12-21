@@ -744,7 +744,7 @@ class LoanApplication(models.Model):
             'amortization',
             'payment_mora',
         )
-        paid_and_scheduled_states = paid_states + ('scheduled',)
+        paid_and_scheduled_states = paid_states + ('scheduled', 'scheduled_mora')
 
         for rec in self:
             if rec.loan_payment_ids:
@@ -1368,7 +1368,7 @@ class LoanApplication(models.Model):
         for rec in self:
             if rec.state != 'liquidation_process':
                 pending_payments = rec.loan_payment_ids.filtered(
-                    lambda x: x.state in ('draft', 'scheduled')
+                    lambda x: x.state in ('draft', 'scheduled', 'scheduled_mora')
                 )
                 if pending_payments:
                     raise ValidationError(_(

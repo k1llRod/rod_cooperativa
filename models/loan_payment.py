@@ -27,9 +27,12 @@ class LoanPayment(models.Model):
     code_contact = fields.Char(string='Codigo de contacto', related='loan_application_ids.code_contact', store=True)
     ci_partner = fields.Char(string='Carnet de identidad', related='loan_application_ids.ci_partner', store=True)
     partner_status_especific = fields.Selection([('active_service', 'Servicio activo'),
+                                                 ('letter_a', 'Letra "A" de disponibilidad'),
                                                  ('guest', 'Invitado'),
                                                  ('passive_reserve_a', 'Pasivo categoria "A"'),
                                                  ('passive_reserve_b', 'Pasivo categoria "B"'),
+                                                 ('emergency_military', 'Prestamo emergencia militar'),
+                                                 ('emergency_civil', 'Prestamo emergencia civil'),
                                                  ('leave', 'Baja')], string='Tipo de asociado',
                                                 related='loan_application_ids.partner_id.partner_status_especific',
                                                 store=True)
@@ -124,11 +127,14 @@ class LoanPayment(models.Model):
     flag_state = fields.Selection([
         ('init', 'Inicio'),
         ('verificate', 'Verificación'),
+        ('approval', 'Aprobar'),
         ('progress', 'En Proceso'),
+        ('liquidation_process', 'Proceso de liquidación'),
         ('done', 'Concluido'),
         ('refinanced', 'Refinanciado'),
         ('expansion', 'Ampliación'),
-        ('cancel', 'Cancelado')
+        ('cancel', 'Cancelado'),
+        ('observed', 'Observado'),
     ], string='Flag state', related='loan_application_ids.state', store=True)
 
     capital_index_initial_bolivianos = fields.Float(string='Capital BS', compute='_compute_bolivianos', store=True,
@@ -653,38 +659,39 @@ class LoanPayment(models.Model):
 
     def _compute_mora_core(self, as_of=None):
         self.ensure_one()
-        if self.state == 'payment_mora' or self.state == 'scheduled_mora':
-            as_of = self.date_end_mora or fields.Date.context_today(self.env) if as_of is None else as_of
+        if self.state in ('payment_mora', 'scheduled_mora'):
+            if not self.date_initial_mora:
+                return 0, 0.0
+            as_of = self.date_end_mora or fields.Date.context_today(self) if as_of is None else as_of
             grace_days, mora_interest = self._get_mora_params()
             if mora_interest == 0:
                 validation = 'El interés de mora no ha sido configurado. Por favor, configurelo en los parámetros del sistema.'
                 raise ValidationError(validation)
-            days_mora = (as_of - self.date_initial_mora).days
-            if self.sancion == True:
+            days_mora = max((as_of - self.date_initial_mora).days, 0)
+            # Se mantiene la regla actual de tasa y no se descuentan grace_days para no alterar cálculos históricos
+            if self.sancion:
                 daily_rate = (mora_interest / 100)
             else:
                 daily_rate = (mora_interest / 100) / 30
-            overdue_capital = round(self.capital_index_initial * days_mora * daily_rate)
-            # Si la cuota ya está completamente pagada, no hay mora
+            overdue_capital = round(self.capital_index_initial * days_mora * daily_rate, 2)
             return days_mora, overdue_capital
         else:
-            return 0, 0
+            return 0, 0.0
 
-    @api.depends('state', 'date_initial_mora', 'date_end_mora', 'capital_index_initial')
+    @api.depends('state', 'date_initial_mora', 'date_end_mora', 'capital_index_initial', 'sancion')
     def _calculate_mora(self):
         for rec in self:
             days, overdue_capital = rec._compute_mora_core()
             rec.amount_mora = overdue_capital
             rec.days_mora = days
-            # rec.amount_total = round(rec.mount, 2) + round(rec.percentage_amount_min_def, 2) + round(
-            #                     rec.interest_month_surpluy,
-            #                     2) if rec.mount > 0 else rec.capital_index_initial + rec.interest_month_surpluy
-            # if rec.state == 'payment_mora':
-            #     rec.amount_total =  rec.amount_total + overdue_capital
 
     def action_pay_mora(self):
         for record in self:
             if record.state == 'not_discounted':
+                if not record.date_initial_mora:
+                    raise ValidationError(
+                        "Debes completar la fecha inicial de mora antes de pasar a Descuento con mora."
+                    )
                 record.write({'state': 'payment_mora'})
 
     @api.depends('amount_mora')
@@ -723,7 +730,7 @@ class LoanPayment(models.Model):
                 'days_mora': 0,
                 'amount_total': base_total,
                 'amount_total_bs': base_total * self._get_exchange_rate(rounded=False),
-                'amount_total_original': 0.0,
+                'amount_total_original': base_total,
                 'mora_applied': False,
             })
 
@@ -755,6 +762,11 @@ class LoanPayment(models.Model):
             'amount_percentage_mindef',
             'amount_overage_days',
             'amount_overage',
+            'date_initial_mora',
+            'date_end_mora',
+            'amount_mora',
+            'amount_mora_bs',
+            'sancion',
         }
         if not self.env.su and protected_fields.intersection(vals.keys()):
             posted_payments = self.filtered(lambda r: r.account_move_id and r.account_move_id.state == 'posted')
@@ -775,16 +787,15 @@ class LoanPayment(models.Model):
         prev = {r.id: (r.state, r.mora_applied) for r in self}
         res = super().write(vals)
 
+        mora_states = ('payment_mora', 'scheduled_mora')
         if 'state' in vals:
             for rec in self:
                 old_state, old_mora_applied = prev.get(rec.id, (None, False))
-                # Si entra a payment_mora y aún no aplicamos
-                if old_state != 'payment_mora' and rec.state in ['payment_mora',
-                                                                 'scheduled_mora'] and not rec.mora_applied:
+                # Si entra a estado de mora y aún no aplicamos
+                if old_state not in mora_states and rec.state in mora_states and not rec.mora_applied:
                     rec._apply_mora_to_amount_total()
-                    rec._onchange_amount_mora()
-                # (Opcional) Si sale de payment_mora, revertir
-                elif old_state == 'payment_mora' and rec.state != 'payment_mora' and rec.mora_applied:
+                # Si sale de un estado de mora, revertir
+                elif old_state in mora_states and rec.state not in mora_states and rec.mora_applied:
                     rec._unapply_mora_if_any()
         return res
 

@@ -25,6 +25,24 @@
                 sequence="1"
                 action="rod_cooperativa.action_loan_payment"/>
 
+      <menuitem id="rod_cooperativa.rod_cooperativa_loan_report_mindef"
+                name="Planilla MINDEF"
+                parent="rod_cooperativa.rod_cooperativa_loan_report"
+                sequence="2"
+                action="rod_cooperativa.action_loan_payments_mindef"/>
+
+      <menuitem id="rod_cooperativa.rod_cooperativa_loan_report_cat_a"
+                name="Pagos Categoría &quot;A&quot;"
+                parent="rod_cooperativa.rod_cooperativa_loan_report"
+                sequence="3"
+                action="rod_cooperativa.action_loan_payments_cat_a"/>
+
+      <menuitem id="rod_cooperativa.rod_cooperativa_loan_report_not_discounted"
+                name="No descontados / Mora"
+                parent="rod_cooperativa.rod_cooperativa_loan_report"
+                sequence="4"
+                action="rod_cooperativa.action_loan_payments_not_discounted"/>
+
       <menuitem id="rod_cooperativa.rod_cooperativa_ministry_registry_filing_cabinet"
                 name="Archivador"
                 parent="rod_cooperativa.menu_root"
