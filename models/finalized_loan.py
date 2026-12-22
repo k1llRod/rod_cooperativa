@@ -190,6 +190,22 @@ class FinalizedLoan(models.Model):
                     move = self.env['account.move'].create(move_vals)
                     record.accounting_finalized_loan_id = move.id
                     move.finalized_loan_id = record.id
+                    move.loan_payment_id = payment.id
+                    payment.write({
+                        'account_move_id': move.id,
+                        'journal_id': record.journal_id.id,
+                    })
+            elif payment and has_active_move:
+                active_move = record.accounting_finalized_loan_id
+                link_vals = {}
+                if not payment.account_move_id or payment.account_move_id.state == 'cancel':
+                    link_vals['account_move_id'] = active_move.id
+                if not payment.journal_id and record.journal_id:
+                    link_vals['journal_id'] = record.journal_id.id
+                if link_vals:
+                    payment.write(link_vals)
+                if not active_move.loan_payment_id:
+                    active_move.loan_payment_id = payment.id
 
     @api.model
     def create(self, vals):
