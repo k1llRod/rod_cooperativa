@@ -7,74 +7,92 @@
             <field name="model">loan.payment</field>
             <field name="arch" type="xml">
 
-                <tree editable="bottom" decoration-info="state in ('transfer', 'ministry_defense', 'ministry_defense_warrantor')"
-                decoration-danger="state == 'not_discounted'"
-                class="o_tabla_prestamos">
+                <tree editable="bottom"
+                      decoration-info="state in ('transfer', 'ministry_defense', 'ministry_defense_warrantor')"
+                      decoration-danger="state == 'not_discounted'"
+                      class="o_tabla_prestamos">
                     <header>
                         <button name="create_report_excel" string="Reporte MINDEF" type="object"/>
                     </header>
-                    <field name="loan_application_ids" optional="hide"/>
-                    <field name="loan_currency_mode" optional="show" widget="badge"
-                           decoration-success="loan_currency_mode == 'bob'"
-                           decoration-muted="loan_currency_mode == 'usd'"/>
                     <field name="company_id" invisible="1"/>
                     <field name="currency_id" invisible="1"/>
                     <field name="currency_id_dollar" invisible="1"/>
                     <field name="special_case" invisible="1"/>
-                    <field name="partner_id" optional="hide"/>
-                    <field name="type_loan" optional="hide"/>
-                    <field name="with_guarantor" optional="hide"/>
-                    <field name="partner_status_especific" optional="hide"/>
-                    <field name="name" optional="hide"/>
 
-                    <field name="date"/>
-                    <field name="date_payment"/>
-                    <field name="period"/>
+                    <field name="loan_application_ids" optional="show"/>
+                    <field name="partner_id" optional="show"/>
+                    <field name="code_contact" optional="hide"/>
+                    <field name="ci_partner" optional="hide"/>
+                    <field name="partner_status_especific" optional="show"/>
+                    <field name="type_loan" optional="hide"/>
+                    <field name="with_guarantor" optional="show"/>
+                    <field name="loan_currency_mode" optional="show" widget="badge"
+                           decoration-success="loan_currency_mode == 'bob'"
+                           decoration-muted="loan_currency_mode == 'usd'"/>
+
+                    <field name="name" optional="show"/>
+                    <field name="date" optional="show"/>
+                    <field name="period" optional="show"/>
+                    <field name="date_payment" optional="show"/>
+
                     <field name="capital_initial" optional="show" widget="monetary"
                            options="{'currency_field': 'currency_id_dollar'}"/>
                     <field name="capital_initial_bs" optional="show" widget="monetary"
-                           options="{'currency_field': 'currency_id'}"/>
-
+                           options="{'currency_field': 'currency_id'}" class="col_fondo_verde"/>
                     <field name="capital_index_initial" sum="Total" optional="show"/>
-                    <field name="capital_index_initial_bolivianos" sum="Total" optional="hidden" class="col_fondo_verde"/>
+                    <field name="capital_index_initial_bolivianos" sum="Total" optional="show" class="col_fondo_verde"/>
+
+                    <!-- Regular: 0.7%, F.C. 0.04%, Interes -->
                     <field name="interest_base" optional="show" sum="Total"/>
-                    <field name="interest_base_bolivianos" optional="hidden" sum="Total" class="col_fondo_verde"/>
+                    <field name="interest_base_bolivianos" optional="show" sum="Total" class="col_fondo_verde"/>
                     <field name="res_social" optional="show" sum="Total"/>
-                    <field name="res_social_bolivianos" optional="hidden" sum="Total" class="col_fondo_verde"/>
-                    <field name="interest" sum="Total"/>
+                    <field name="res_social_bolivianos" optional="show" sum="Total" class="col_fondo_verde"/>
+                    <field name="interest" optional="show" sum="Total"/>
+                    <field name="interest_bolivianos" optional="show" sum="Total" class="col_fondo_verde"/>
+
+                    <!-- Hipotecario / Especial -->
                     <field name="interest_base_mortgage" optional="show" sum="Total"/>
                     <field name="interest_base_mortgage_bs" optional="show" sum="Total" class="col_fondo_verde"/>
-                    <field name="interest_mortgage" optional="show" sum="Total"/>
-                    <field name="interest_mortgage_bs"
-                                optional="hide"
-                                sum="Total"
-                                class="col_fondo_verde"/>
                     <field name="res_mortgage" optional="show" sum="Total"/>
-                    <field name="res_mortgage_bolivianos" optional="hide" sum="Total" class="col_fondo_verde"/>
-                    <field name="mount" widget="monetary" options="{'currency_field': 'currency_id_dollar'}"
-                           sum="Total" class="col_fondo_verde"/>
-                    <field name="mount_bs" widget="monetary" options="{'currency_field': 'currency_id'}" sum="Total" class="col_fondo_verde"/>
-                    <field name="interest_month_surpluy" sum="Total"/>
-                    <field name="interest_month_surpluy_bolivianos" sum="Total" class="col_fondo_verde"/>
-                    <field name="balance_capital" widget="monetary" options="{'currency_field': 'currency_id_dollar'}"
-                           sum="Total"/>
-                    <field name="balance_capital_bs" widget="monetary" options="{'currency_field': 'currency_id'}"
-                           sum="Total" class="col_fondo_verde"/>
-                    <field name="percentage_amount_min_def" optional="hidden" sum="Total"/>
-                    <field name="percentage_amount_min_def_bolivianos" optional="hidden" sum="Total" class="col_fondo_verde"/>
-                    <field name="commission_min_def" optional="hidden" sum="Total"/>
-                    <field name="coa_commission" optional="hidden" sum="Total"/>
-                    <field name="coa_commission_bs" optional="hidden" sum="Total" class="col_fondo_verde"/>
-                    <field name="amount_total" widget="monetary" options="{'currency_field': 'currency_id_dollar'}"
-                           sum="Total"/>
-                    <field name="amount_total_bs" widget="monetary" sum="Total" class="col_fondo_verde"/>
-                    <field name="amount_total_bolivianos" sum="Total" optional="hidden" class="col_fondo_verde"/>
-                    <field name="amount_payment" widget="monetary" sum="Total"/>
-                    <field name="amount_returned_coa" optional="hidden" sum="Total"/>
+                    <field name="res_mortgage_bolivianos" optional="show" sum="Total" class="col_fondo_verde"/>
+                    <field name="interest_mortgage" optional="show" sum="Total"/>
+                    <field name="interest_mortgage_bs" optional="show" sum="Total" class="col_fondo_verde"/>
 
+                    <!-- Cuota fija, Saldo capital, D/E -->
+                    <field name="mount" widget="monetary" options="{'currency_field': 'currency_id_dollar'}"
+                           sum="Total" optional="show"/>
+                    <field name="mount_bs" widget="monetary" options="{'currency_field': 'currency_id'}"
+                           sum="Total" optional="show" class="col_fondo_verde"/>
+                    <field name="balance_capital" widget="monetary" options="{'currency_field': 'currency_id_dollar'}"
+                           sum="Total" optional="show"/>
+                    <field name="balance_capital_bs" widget="monetary" options="{'currency_field': 'currency_id'}"
+                           sum="Total" optional="show" class="col_fondo_verde"/>
+                    <field name="interest_month_surpluy" sum="Total" optional="show"/>
+                    <field name="interest_month_surpluy_bolivianos" sum="Total" optional="show" class="col_fondo_verde"/>
+
+                    <!-- Comisiones y totales -->
+                    <field name="percentage_amount_min_def" optional="show" sum="Total"/>
+                    <field name="percentage_amount_min_def_bolivianos" optional="show" sum="Total" class="col_fondo_verde"/>
+                    <field name="commission_min_def" optional="show" sum="Total"/>
+                    <field name="coa_commission" optional="show" sum="Total"/>
+                    <field name="coa_commission_bs" optional="show" sum="Total" class="col_fondo_verde"/>
+                    <field name="amount_total" widget="monetary" options="{'currency_field': 'currency_id_dollar'}"
+                           sum="Total" optional="show"/>
+                    <field name="amount_total_bs" widget="monetary" options="{'currency_field': 'currency_id'}"
+                           sum="Total" optional="show" class="col_fondo_verde"/>
+                    <field name="amount_total_bolivianos" sum="Total" optional="show" class="col_fondo_verde"/>
+                    <field name="amount_payment" widget="monetary" options="{'currency_field': 'currency_id'}"
+                           sum="Total" optional="show"/>
+                    <field name="amount_returned_coa" optional="show" sum="Total" class="col_fondo_verde"/>
+
+                    <!-- Estados y contabilidad -->
+                    <field name="flag_state" optional="show" widget="badge"
+                           decoration-success="flag_state == 'progress'"
+                           decoration-muted="flag_state in ('done', 'refinanced', 'expansion', 'cancel')"/>
                     <field name="state" decoration-info="state == 'init' or state == 'in_queue'"
-                           decoration-success="state == 'progress' or state == 'done'" widget="badge"/>
-                    <field name="state_account" widget="badge"/>
+                           decoration-success="state in ('progress', 'done', 'ministry_defense', 'transfer')" widget="badge"/>
+                    <field name="state_account" optional="show" widget="badge"/>
+                    <field name="account_move_id" optional="show"/>
                     <button name="open_loan_payment" type="object" class="oe_highlight"
                             icon="fa-eye"/>
                 </tree>
@@ -451,6 +469,8 @@
             <field name="name">Pagos</field>
             <field name="res_model">loan.payment</field>
             <field name="view_mode">tree,form</field>
+            <field name="view_id" ref="loan_payment_tree_id"/>
+            <field name="search_view_id" ref="loan_payment_view_search_cooperativa"/>
         </record>
 
         <record id="action_loan_payments_mindef" model="ir.actions.act_window">
