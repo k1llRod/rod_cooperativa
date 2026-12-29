@@ -70,6 +70,11 @@ class LoanAccountingConfig(models.Model):
         string='Cuenta Fondo por Contingencia (Haber)',
         domain=[('deprecated', '=', False)],
     )
+    account_res_mortgage = fields.Many2one(
+        'account.account',
+        string='Cuenta Fondo por Contingencia Hipotecario (Haber)',
+        domain=[('deprecated', '=', False)],
+    )
     account_percentage_mindef = fields.Many2one(
         'account.account',
         string='Cuenta Porcentaje Min. Defensa (Haber)',
@@ -131,7 +136,11 @@ class LoanAccountingConfig(models.Model):
             'account_income': self.account_income.id or False,
             'account_capital_index_id': self.account_capital_index_id.id or False,
             'account_interest_base': self.account_interest_base.id or False,
-            'account_interest_surplus': self.account_interest_surplus.id or False,
+            'account_interest_surplus': (
+                (self.account_res_mortgage or self.account_interest_surplus).id
+                if self.with_guarantor in ('mortgage', 'mortgage_especial')
+                else self.account_interest_surplus.id
+            ) or False,
             'account_percentage_mindef': self.account_percentage_mindef.id or False,
             'account_surpluy_days': self.account_surpluy_days.id or False,
         }

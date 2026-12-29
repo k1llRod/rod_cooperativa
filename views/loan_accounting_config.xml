@@ -14,6 +14,8 @@
                     <field name="account_income"/>
                     <field name="account_capital_index_id"/>
                     <field name="account_interest_base"/>
+                    <field name="account_interest_surplus" optional="show"/>
+                    <field name="account_res_mortgage" optional="show"/>
                     <field name="company_id" groups="base.group_multi_company"/>
                 </tree>
             </field>
@@ -58,6 +60,7 @@
                                         <field name="account_capital_index_id" options="{'no_create': True}"/>
                                         <field name="account_interest_base" options="{'no_create': True}"/>
                                         <field name="account_interest_surplus" options="{'no_create': True}"/>
+                                        <field name="account_res_mortgage" options="{'no_create': True}"/>
                                         <field name="account_percentage_mindef" options="{'no_create': True}"/>
                                         <field name="account_surpluy_days" options="{'no_create': True}"/>
                                     </group>
